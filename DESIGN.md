@@ -20,12 +20,12 @@
   gives the same dice. The agents may still say different things.
 - **Announcements wait at night.** One posted after work ends is read the next morning, so everyone hears it.
 - **Memory is limited on purpose.** Recent diary pages are kept and older ones are folded into a short life story,
-  so prompts still fit the model after hundreds of days.
+  and the agent recalls up to four ranked experiences. The observer archive retains the daily records.
 - **The town never dies out.** It is topped up to 3 people, and newcomers stop at 14. Children of the town have no such limit,
   apart from a technical one of 20 people and children together, because more would not fit in the model's memory.
 - **Code knows the truth, the town does not.** Code records who stole and shows it only to you. The town has to judge by
   what people saw and said, so it can convict the innocent.
-- **Families are found out, not explained.** The agents are asked only who they want to spend the evening with. No prompt
+- **Families are found out, not explained.** The agents choose who to spend time with. No prompt
   explains homes, children or ageing. Everyone in town is an adult, so only adults can share a home. Children are not
   agents until they are 18.
 - **Coins come from work.** Paying for each day of work means anyone who works can afford to eat, as long as there is food to
@@ -44,7 +44,7 @@
 - Code checks that the proof is about the person accused, and that a whisper does not talk about its own listener as
   someone else (`town/stories.py`). A mixed-up reply is asked for once more, then only that part is dropped and noted as
   trouble. Code never checks if the proof is true, so people can still lie.
-- Code does not check whether promises in laws are kept. It is up to the town to notice and accuse someone.
+- Structured delivery pledges are checked automatically. The town interprets free-form promises and decides whether to accuse anyone.
 - Backups are on the same disk as the town, so they do not protect against losing the Mac.
 - More people make longer days, because they take turns on one model.
 - The security scan flags the model address, the file paths and the weather dice. Checked by hand: the address is
