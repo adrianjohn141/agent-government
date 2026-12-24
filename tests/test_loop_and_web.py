@@ -1,0 +1,162 @@
+import http.client
+import json
+import tempfile
+import threading
+import time
+import unittest
+from functools import partial
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.fake_model import FakeModel
+from town.brain import ModelAsleep
+from town.loop import TownLoop
+from town.people import starting_town
+from town.record import Record
+from town.web import TownServer
+
+
+def until(ready, seconds=10):
+    end = time.time() + seconds
+    while time.time() < end:
+        if ready():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.open_record = partial(Record, self.folder / "t.db")
+        self.record = self.open_record()
+        self.addCleanup(self.record.close)
+
+
+class Loop(Base):
+    def run_loop(self, ask=None, **more):
+        loop = TownLoop(self.open_record, ask or FakeModel(), **more)
+        loop.start()
+        self.addCleanup(loop.join, 5)
+        self.addCleanup(loop.stop)
+        return loop
+
+    @patch("builtins.print")
+    def test_days_go_on_and_carry_on_after_a_restart(self, _):
+        self.run_loop(last_day=3).join(10)
+        self.run_loop(last_day=5).join(10)
+        self.assertEqual(self.record.last_day(), 5)
+        self.assertEqual([h["day"] for h in self.record.history()], [0, 1, 2, 3, 4, 5])
+
+    @patch("builtins.print")
+    def test_a_day_cut_short_is_played_again_with_its_notices(self, _):
+        self.record.post_notice("A storm")
+        started = threading.Event()
+
+        def slow(*args):
+            if len(self.record_events()) > 3:
+                started.set()
+                time.sleep(0.05)
+            return FakeModel()(*args)
+        loop = self.run_loop(slow)
+        self.assertTrue(started.wait(10))
+        loop.stop()
+        loop.join(10)
+        self.assertEqual(loop.status["state"], "stopped")
+        self.run_loop(last_day=1).join(10)
+        kinds = [e["kind"] for e in self.record.events_of(1)]
+        self.assertEqual((kinds.count("notice"), kinds.count("clerk")), (1, 1))
+
+    def record_events(self):
+        return self.open_and(lambda r: r.events_of(1))
+
+    def open_and(self, read):
+        record = self.open_record()
+        try:
+            return read(record)
+        finally:
+            record.close()
+
+    @patch("builtins.print")
+    @patch("town.loop.RETRY_SECONDS", 0.01)
+    def test_a_sleeping_model_is_woken_and_the_day_goes_on(self, _):
+        woken, model = [], FakeModel()
+
+        def ask(*args):
+            if not woken:
+                raise ModelAsleep("asleep")
+            return model(*args)
+        loop = self.run_loop(ask, wake_model=lambda: woken.append(1), last_day=1)
+        loop.join(10)
+        self.assertEqual((len(woken), loop.status["state"]), (1, "finished"))
+
+    def test_pause_holds_the_town(self):
+        self.record.set_paused(True)
+        model = FakeModel()
+        loop = self.run_loop(model)
+        self.assertTrue(until(lambda: loop.status["state"] == "paused"))
+        self.assertEqual(model.seen, [])
+
+    @patch("traceback.print_exc")
+    def test_a_bug_is_shown_not_hidden(self, _):
+        loop = self.run_loop(lambda *_: 1 / 0)
+        loop.join(10)
+        self.assertEqual(loop.status["state"], "broken")
+
+    @patch("builtins.print")
+    def test_agents_files_are_written_and_kept_after_death(self, _):
+        self.run_loop(FakeModel(work="rest", edit="add", text="I learn."), last_day=12).join(20)
+        text = (self.folder / "t-agents" / "Odo" / "AGENTS.md").read_text()
+        self.assertIn("I learn.", text)
+        self.assertIn("Died on day", text)
+
+
+class Web(Base):
+    def setUp(self):
+        super().setUp()
+        self.record.load_town(starting_town)
+        self.server = TownServer(0, TownLoop(self.open_record), self.open_record)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def call(self, method, path, body=None, **headers):
+        link = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            link.request(method, path, json.dumps(body) if body is not None else None,
+                         {"Content-Type": "application/json", **{k.replace("_", "-"): v for k, v in headers.items()}})
+            answer = link.getresponse()
+            return answer.status, answer.read()
+        finally:
+            link.close()
+
+    def test_reading(self):
+        self.record.event(0, "speech", "Odo", "<b>hi</b>")
+        status, body = self.call("GET", "/api/day")
+        day = json.loads(body)
+        self.assertEqual((status, day["day"], day["events"][0]["text"]), (200, 0, "<b>hi</b>"))
+        after = day["events"][0]["id"]
+        self.assertEqual(json.loads(self.call("GET", f"/api/day?day=0&after={after}")[1])["events"], [])
+        self.assertEqual(self.call("GET", "/api/day?day=99")[0], 404)
+        self.assertEqual({self.call("GET", p)[0] for p in ("/", "/app.js", "/chart.js", "/style.css", "/api/live", "/api/progress")}, {200})
+        self.assertEqual({self.call("GET", p)[0] for p in ("/run.py", "/../run.py", "/data/t.db")}, {404})
+
+    def test_announce_and_pause(self):
+        self.assertEqual(self.call("POST", "/api/announce", {"text": " Rain  soon "})[0], 200)
+        self.assertEqual(self.record.waiting_notices()[0]["text"], "Rain soon")
+        self.assertEqual(self.call("POST", "/api/pause", {"paused": True})[0], 200)
+        self.assertTrue(self.record.is_paused())
+
+    def test_bad_requests(self):
+        self.assertEqual(self.call("POST", "/api/announce", {"text": " "})[0], 400)
+        self.assertEqual(self.call("POST", "/api/announce", ["x"])[0], 400)
+        self.assertEqual(self.call("POST", "/api/announce", {"text": 5})[0], 404)
+        self.assertEqual(self.call("POST", "/api/announce", {"text": "x" * 20000})[0], 413)
+
+    def test_other_websites_are_refused(self):
+        self.assertEqual(self.call("POST", "/api/announce", {"text": "x"}, Origin="https://evil.example")[0], 403)
+        self.assertEqual(self.call("GET", "/api/day", Host="evil.example")[0], 403)
+        self.assertEqual(self.call("POST", "/api/announce", {"text": "x"}, Content_Type="text/plain")[0], 415)

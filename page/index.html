@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent government</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=League+Spartan:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <div>
+      <p class="kicker">Agent government</p>
+      <h1><span id="day-name">Day 0</span>, <span id="weather" class="glow">starting</span>.</h1>
+      <p id="headline" class="soft"></p>
+    </div>
+    <div class="controls">
+      <p id="status" class="status" role="status"></p>
+      <button id="pause" class="pill">Pause</button>
+    </div>
+  </header>
+
+  <section id="dangers" class="dangers" aria-label="Warnings today" hidden></section>
+
+  <main>
+    <section class="card feed-card" aria-labelledby="feed-title">
+      <div class="card-head">
+        <h2 id="feed-title">The day so far</h2>
+        <nav class="days" aria-label="Choose a day">
+          <button id="earlier" class="small" aria-label="Day before">Earlier</button>
+          <button id="later" class="small" aria-label="Day after">Later</button>
+          <button id="latest" class="small">Live</button>
+        </nav>
+      </div>
+      <fieldset class="filters">
+        <legend class="hidden">What to show</legend>
+        <label><input type="radio" name="show" value="all" checked> Everything</label>
+        <label><input type="radio" name="show" value="public"> Public only</label>
+        <label><input type="radio" name="show" value="main"> Main events</label>
+      </fieldset>
+      <ol id="feed" class="feed" tabindex="0" aria-label="Events"></ol>
+    </section>
+
+    <div class="side">
+      <section class="board" aria-labelledby="board-title">
+        <p class="kicker light">Notice board</p>
+        <h2 id="board-title">Post an announcement.</h2>
+        <form id="announce">
+          <label class="hidden" for="notice">Announcement</label>
+          <textarea id="notice" rows="3" maxlength="500" placeholder="A cold wind is blowing in from the north." required></textarea>
+          <button class="pill white">Post to the board</button>
+        </form>
+        <p id="posted" role="status"></p>
+        <ul id="waiting" class="waiting"></ul>
+      </section>
+      <section class="card" aria-labelledby="law-title">
+        <p class="kicker">Government</p>
+        <h2 id="law-title">No law yet</h2>
+        <dl id="law" class="law"></dl>
+      </section>
+    </div>
+  </main>
+
+  <section aria-labelledby="people-title">
+    <h2 id="people-title" class="big">Townspeople</h2>
+    <div id="people" class="people"></div>
+  </section>
+
+  <section class="card" aria-labelledby="progress-title">
+    <div class="card-head">
+      <h2 id="progress-title">Progress over time</h2>
+      <label>Show <select id="measure">
+        <option value="food">Food</option><option value="health">Health</option><option value="timber">Timber</option>
+        <option value="herbs">Herbs</option><option value="tools">Tools</option><option value="coins">Coins</option>
+      </select></label>
+    </div>
+    <div id="charts" class="charts"></div>
+  </section>
+
+  <section class="two">
+    <div class="card"><h2>Headlines</h2><ol id="headlines" class="history"></ol></div>
+    <div class="card"><h2>Laws, arrivals and deaths</h2><ol id="highlights" class="history"></ol></div>
+  </section>
+</body>
+</html>

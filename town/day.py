@@ -1,0 +1,336 @@
+"""One day in the town: morning news, warnings, a meeting, work and trade, then night."""
+import re
+from dataclasses import asdict, replace
+
+from town import prompts as p
+from town.agents_file import edit_lines
+from town.brain import BadReply
+from town.danger import find_dangers
+from town.people import call_newcomers, welcome_newcomers
+from town.weather import WEATHER, day_luck, plan_weather, season_of, weather_for
+from town.work import REST, live_day, possible_work, trade
+from town.world import (NO_LAW, STORE, count_approvals, leading_plans, make_law, runoff_winner, voting_method)
+
+CLERK, BOARD, TOWN = "Clerk", "Notice board", "Town"
+DIARY_PAGES, PAGES_TO_FOLD = 10, 5
+TOPICS_REMEMBERED = 5
+LONGEST_SPEECH = 700
+DEATH_WORDS = re.compile(r"\b(kill(s|ed|ing)?|die[sd]?|dead|deaths?|deadly|perish(es|ed)?)\b", re.IGNORECASE)
+MOST_HEARD = 12_000          # characters of today's talk given to an agent, so a prompt always fits the model
+
+
+def words(text: str) -> str:
+    """Clean up something the model wrote. One line only, so nobody can fake a line from the board or the clerk."""
+    return " ".join(text.split())[:LONGEST_SPEECH]
+
+
+class Day:
+    """Runs one day. `ask` talks to the model, `record` saves events. Call `live()` once."""
+
+    def __init__(self, town, record, ask):
+        self.day = town.day + 1
+        self.town, self.record, self.ask = town, record, ask
+        self.heard = ()          # what everyone in the square has seen or heard today
+        self.changes = []        # facts for the clerk's headline
+        self.morning = True
+        self.listening = True    # nobody reads the board at night, so late news waits for the morning
+        self.warned = set()
+        self.died = []           # [(person, day, cause)], so their AGENTS.md can be kept
+
+    # --- talking and listening -------------------------------------------------------------------------
+
+    def _public(self, kind, speaker, text, data=None):
+        self.record.event(self.day, kind, speaker, text, data)
+        self.heard = (*self.heard, f"{speaker}: {text}")
+
+    def _private(self, kind, speaker, text, data=None):
+        """Saved for the page only. Never added to `heard`, so no agent can see it."""
+        self.record.event(self.day, kind, speaker, text, data, private=True)
+
+    def _read_board(self):
+        for notice in self.record.take_notices(self.day):
+            self._public("notice", BOARD, notice)
+            self._secretly_act_on(notice)
+
+    def _turn(self, role, task, fields, check=lambda reply: reply, otherwise=None):
+        """One agent's turn. New announcements are read first, so they reach people mid-meeting."""
+        if self.listening:
+            self._read_board()
+        so_far = "\n".join(self.heard)[-MOST_HEARD:]
+        try:
+            return self.ask(role(), f"Today so far:\n{so_far}\n\n{task}", fields, check)
+        except BadReply as error:
+            self._private("trouble", TOWN, f"An agent's reply could not be used, so it was skipped ({error}).")
+            return otherwise
+
+    def _own_words(self, name):
+        """Refuse a speech that copies someone else's, or that talks to the speaker."""
+        def check(reply):
+            speech = words(reply["speech"])
+            if speech.startswith((f"{name},", f"{name}:")):
+                raise ValueError(f"you are {name}, so do not speak to {name}; speak to someone else")
+            if speech and any(speech in line for line in self.heard):
+                raise ValueError("that was already said today; say something new in your own words")
+            return {**reply, "speech": speech or "(says nothing)"}
+        return check
+
+    def _as(self, name):
+        return lambda: p.person_role(self.town.person(name), self.town, self.day)
+
+    def _as_clerk(self):
+        return p.clerk_public_role(self.town, self.day)
+
+    # --- the clerk's secret -----------------------------------------------------------------------------
+
+    def _secretly_act_on(self, notice):
+        first = self.day if self.morning else self.day + 1
+        task, fields = p.secret_task(notice, self.town, "today" if self.morning else "tomorrow")
+        try:
+            reply = self.ask(p.clerk_secret_role(), task, fields)
+        except BadReply:
+            self._private("secret", CLERK, "Could not decide what this announcement means, so nothing changes.")
+            return
+        did = []
+        if reply["changes_weather"] == "yes":
+            start = first + reply["starts_in_days"]
+            self.town = plan_weather(self.town, reply["weather"], start, reply["lasts_days"])
+            last = start + reply["lasts_days"] - 1
+            did.append(f"Sets the weather to {reply['weather']} " +
+                       (f"on day {start}" if last == start else f"from day {start} to day {last}"))
+        if reply["people_arriving"] > 0:
+            name = "" if reply["name"].strip().lower() in ("nobody", "none", "any", "") else reply["name"]
+            job = "" if reply["job"] == "any" else reply["job"]
+            self.town, room = call_newcomers(self.town, reply["people_arriving"], job, name, first)
+            did.append(f"Brings in {room} new {'person' if room == 1 else 'people'} on day {first}" if room
+                       else "Would bring in new people, but the town is full")
+        self._private("secret", CLERK, f"{'. '.join(did) or 'Changes nothing'}. Why: {words(reply['why'])}")
+
+    # --- morning ----------------------------------------------------------------------------------------
+
+    def _wake(self):
+        self._read_board()
+        self.town, new = welcome_newcomers(self.town, self.day)
+        self.town = replace(self.town, weather=weather_for(self.town, self.day), day=self.day)
+        self.morning = False
+        self._show()
+        self._public("weather", TOWN, f"Day {self.day}, {season_of(self.day)}. The weather is {WEATHER[self.town.weather]}.",
+                     {"weather": self.town.weather})
+        for person in new:
+            self._public("arrival", TOWN, f"{person.name}, a {person.job}, arrives to live in the town.")
+            self.changes.append(f"{person.name} the {person.job} arrived")
+        self._warn()
+
+    def _warn(self):
+        """Tell everyone who could die soon. Called again after a new law, which may cut someone off from food."""
+        for danger in find_dangers(self.town, self.town.weather):
+            if danger.name not in self.warned:
+                self.warned.add(danger.name)
+                self._public("warning", CLERK, f"Warning: {danger.text()}", asdict(danger))
+
+    # --- the meeting ------------------------------------------------------------------------------------
+
+    def _open(self):
+        task, fields = p.opening_task(self.town)
+        reply = self._turn(self._as_clerk, task, fields, otherwise={
+            "topic": "What does the town need today?", "speech": "What does the town need today?"})
+        topic = words(reply["topic"])[:120]
+        self._public("clerk", CLERK, words(reply["speech"]), {"topic": topic})
+        self.town = replace(self.town, topics=(*self.town.topics, topic)[-TOPICS_REMEMBERED:])
+
+    def _propose(self, name):
+        def check(reply):
+            reply = self._own_words(name)(reply)
+            wants = reply["propose"] == "yes"
+            return reply["speech"], make_law(name, reply, self.town.names(), self.day) if wants else None
+
+        task, fields = p.proposal_task(self.town)
+        speech, law = self._turn(self._as(name), task, fields, check, otherwise=("(says nothing)", None))
+        if law is None or law.terms() == self.town.law.terms():
+            self._public("speech", name, speech)
+            return None
+        self._public("proposal", name, f'{speech}\nPlan "{law.title}": {law.describe()}', asdict(law))
+        return law
+
+    def _debate(self, name):
+        reply = self._turn(self._as(name), p.debate_task(name), {"speech": p.TEXT}, self._own_words(name),
+                           otherwise={"speech": "(says nothing)"})
+        self._public("speech", name, reply["speech"])
+
+    def _vote(self, plans):
+        method = voting_method(self.town)
+        if method == "leader":
+            return self._leader_decides(plans)
+        listed = self._listed(plans)
+        fields = {"reason": p.TEXT, **{f"plan_{i + 1}": p.YES_NO for i in range(len(plans))}}
+        nothing = {"reason": "(no vote given)", **{f"plan_{i + 1}": "no" for i in range(len(plans))}}
+        ballots = {}
+        for name in self.town.names():
+            reply = self._turn(self._as(name), f"Vote in secret, yes or no, on each plan:\n{listed}\nSay yes only to a plan "
+                               "you prefer to the law you have now. Give a one-sentence reason first.", fields,
+                               otherwise=nothing)
+            ballots[name] = [reply[f"plan_{i + 1}"] == "yes" for i in range(len(plans))]
+            self._private("vote", name, words(reply["reason"]), ballots[name])
+        approvals = count_approvals(ballots, len(plans))
+        self._public("count", CLERK, "Yes votes: " + ", ".join(
+            f"plan {i + 1} got {n} of {len(ballots)}" for i, n in enumerate(approvals)) + ".")
+        best = leading_plans(approvals, len(ballots), method)
+        return self._runoff(plans, best) if len(best) > 1 else best[0] if best else None
+
+    def _listed(self, plans):
+        return "\n".join(f'Plan {i + 1} by {law.author}, "{law.title}": {law.describe()}' for i, law in enumerate(plans))
+
+    def _leader_decides(self, plans):
+        options = [f"plan {i + 1}" for i in range(len(plans))] + ["keep the law"]
+        name = self.town.law.leader
+        reply = self._turn(self._as(name), f"You are the leader, so you alone decide:\n{self._listed(plans)}\n"
+                           "Pick one, or keep the law. Give your reason to the town.",
+                           {"reason": p.TEXT, "pick": p.choice(options)},
+                           otherwise={"reason": "(gives no answer)", "pick": "keep the law"})
+        self._public("count", name, f"As leader, I choose: {reply['pick']}. {words(reply['reason'])}")
+        pick = options.index(reply["pick"])
+        return pick if pick < len(plans) else None
+
+    def _runoff(self, plans, tied):
+        options = [f"plan {i + 1}" for i in tied]
+        self._public("count", CLERK, f"{' and '.join(options)} are tied. Everyone now picks one.")
+        picks = {}
+        for name in self.town.names():
+            reply = self._turn(self._as(name), f"Vote in secret for one:\n{self._listed(plans)}\nYou may pick only: "
+                               f"{', '.join(options)}. Reason first.", {"reason": p.TEXT, "pick": p.choice(options)})
+            if reply:
+                picks[name] = tied[options.index(reply["pick"])]
+                self._private("vote", name, words(reply["reason"]), reply["pick"])
+        counts = list(picks.values())
+        self._public("count", CLERK, "Second vote: " + ", ".join(
+            f"plan {i + 1} got {counts.count(i)}" for i in tied) + ".")
+        return runoff_winner(picks)
+
+    def _meet(self):
+        self._open()
+        names = self.town.names()
+        shift = self.day % len(names)          # a different person speaks first each day
+        order = names[shift:] + names[:shift]
+        plans = [law for law in map(self._propose, order) if law]
+        for name in order:
+            self._debate(name)
+        if not plans:
+            return
+        winner = self._vote(plans)
+        if winner is None:
+            old = "There is still no law." if self.town.law == NO_LAW else f'"{self.town.law.title}" stays.'
+            self._public("result", CLERK, f"No new plan passed. {old}")
+            self.changes.append("no new law passed")
+            return
+        self.town = replace(self.town, law=plans[winner])
+        self._public("law", CLERK, f'New law, "{self.town.law.title}" by {self.town.law.author}. '
+                     f"{self.town.law.describe()}", asdict(self.town.law))
+        self.changes.append(f'new law "{self.town.law.title}" by {self.town.law.author}')
+        self._warn()
+
+    # --- work, trade and night --------------------------------------------------------------------------
+
+    def _choose_work(self, name):
+        person = self.town.person(name)
+        jobs = possible_work(person, self.town, self.town.weather)
+        others = [n for n in self.town.names() if n != name] + [STORE]
+        task, fields = p.work_task(jobs, person, self.town, others)
+        reply = self._turn(self._as(name), task, fields)
+        if reply is None:
+            return REST
+        self._private("thought", name, f"{words(reply['thought'])} (Plans to {reply['work'].replace('your own', 'their own').replace('yourself', 'themself')}.)")
+        if reply["trade_with"] != "nobody" and reply["give_amount"] > 0:
+            self._offer(name, reply)
+        return jobs[reply["work"]][0]
+
+    def _offer(self, giver, offer):
+        taker = offer["trade_with"]
+        give = {offer["give_item"]: offer["give_amount"]}
+        get = {offer["get_item"]: offer["get_amount"]} if offer["get_amount"] > 0 and taker != STORE else {}
+        if set(give) & set(get):
+            return      # swapping food for food makes no sense
+        try:
+            after = trade(self.town, giver, taker, give, get)
+        except ValueError:
+            self._private("trouble", giver, f"Wanted to swap {p.listing(give)} for {p.listing(get)} with {taker}, but "
+                          "one of them does not have that much.")
+            return
+        if not get:
+            self.town = after
+            self._public("trade", giver, f"{giver} gives {p.listing(give)} to {taker}.")
+            return
+        reply = self._turn(self._as(taker), f"{giver} offers you {p.listing(give)} for your {p.listing(get)}. Do you accept? "
+                           "Give a short answer to them.", {"speech": p.TEXT, "accept": p.YES_NO},
+                           otherwise={"speech": "(no answer)", "accept": "no"})
+        yes = reply["accept"] == "yes"
+        if yes:         # trade again on the town as it is now: a notice read meanwhile may have changed the clerk's plans
+            self.town = trade(self.town, giver, taker, give, get)
+        self._public("trade" if yes else "refusal", taker,
+                     f"{giver} offered {p.listing(give)} for {p.listing(get)}. {taker} "
+                     f"{'accepted' if yes else 'refused'}: {words(reply['speech'])}")
+
+    def _night(self, works):
+        self.listening, before = False, self.town
+        self.town, reports, given = live_day(self.town, self.town.weather, works, day_luck(self.town.seed, self.day).random)
+        facts = [report.text() for report in reports]
+        facts += [f"{name} gave {p.listing(gift)} to the common store." for name, gift in given.items()]
+        self._public("work", TOWN, "\n".join(facts), [asdict(r) for r in reports])
+        for name, job, day, cause in self.town.dead:
+            if day == self.day:
+                self.died.append((before.person(name), day, cause))
+                self._public("death", TOWN, f"{name} the {job} has died of {cause}. What they owned goes to the common store.")
+                self.changes.append(f"{name} died of {cause}")
+                facts.append(f"{name} died of {cause}.")
+        self.night_facts = "\n".join(facts)
+        self._show()
+
+    def _show(self):
+        """Refresh the cards on the page. Not a save: only `finish_day` moves the town forward."""
+        self.record.show_day(self.town, season_of(self.day))
+
+    def _remember(self, name):
+        task, fields = p.night_task(self.night_facts)
+        reply = self._turn(self._as(name), task, fields)
+        if not reply:
+            return
+        page = f"Day {self.day}: {words(reply['diary'])[:250]}"
+        self._private("diary", name, words(reply["diary"]))
+        person = self.town.person(name)
+        lines, change = edit_lines(person.instructions, reply["edit"], reply["line"], reply["text"])
+        if change:
+            self._private("agents_file", name, change)
+        person = replace(person, diary=(*person.diary, page), instructions=lines)
+        if len(person.diary) > DIARY_PAGES:
+            old = list(person.diary[:PAGES_TO_FOLD])
+            folded = self._turn(self._as(name), p.story_task(person, old), {"story": p.TEXT})
+            if folded:
+                person = replace(person, story=words(folded["story"])[:600])
+            person = replace(person, diary=person.diary[PAGES_TO_FOLD:])
+        self.town = self.town.with_person(person)
+        self._show()
+
+    def _headline(self):
+        facts = "; ".join(self.changes) or "an ordinary day"
+
+        def true_about_deaths(reply):
+            if not self.died and DEATH_WORDS.search(reply["headline"]):
+                raise ValueError("nobody died today, so do not say so")
+            return reply
+        deaths = "" if self.died else " Nobody died today."
+        reply = self._turn(self._as_clerk, f"Facts: {facts}.{deaths}\n{p.HEADLINE_TASK}", {"headline": p.TEXT},
+                           true_about_deaths)
+        return words(reply["headline"])[:160] if reply else facts
+
+    def live(self):
+        """Play the whole day and return the town as it is afterwards. Saves the day only once it is complete."""
+        self.record.begin_day(self.day)
+        self._wake()
+        self._meet()
+        self._show()
+        works = {name: self._choose_work(name) for name in self.town.names()}
+        self._show()
+        self._night(works)
+        for name in self.town.names():
+            self._remember(name)
+        headline = self._headline()
+        self.record.finish_day(self.town, headline, self.died)
+        return self.town

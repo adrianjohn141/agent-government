@@ -1,0 +1,26 @@
+# Design choices
+
+- **Code keeps the facts.** Agents only talk, choose and vote. Code moves items, counts votes and applies laws, so
+  nobody can talk their way into food. Agents have no file or internet access.
+- **You are the notice board.** Agents see announcements, not who wrote them, and cannot reply.
+- **The clerk has a secret.** Your announcements can make the clerk change the weather or bring in people. Only the
+  clerk is told this. It is kept out of the townspeople's prompts, and marked "Only you see this" on the page.
+- **Votes, thoughts and diaries are private** between agents. You can read them.
+- **Warnings are a promise.** Each morning code works out who could die if they do nothing for two days. It uses
+  today's weather only, so it cannot give away a storm the clerk is planning. It checks again after a new law.
+- **A day counts only when it is finished.** Luck depends only on the town and the day number, so replaying a day
+  gives the same dice. The agents may still say different things.
+- **Announcements wait at night.** One posted after work ends is read the next morning, so everyone hears it.
+- **Memory is limited on purpose.** Recent diary pages are kept and older ones are folded into a short life story,
+  so prompts still fit the model after hundreds of days.
+- **The town never dies out.** It is topped up to 3 people and holds at most 8.
+- **The page is for this Mac only.** It listens on 127.0.0.1 and refuses requests from other websites.
+
+## Known limits
+
+- The 9B model sometimes misremembers or accuses people of things that did not happen. The facts on the cards and
+  in the "work" lines are always from code.
+- Promises in laws are shown, but nobody checks whether they are kept.
+- More people make longer days, because they take turns on one model.
+- The security scan flags the model address, the file paths and the weather dice. Checked by hand: the address is
+  fixed to this Mac, the page serves a fixed list of files, `--db` is typed by you, and the dice protect nothing.
