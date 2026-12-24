@@ -16,6 +16,7 @@ from town.loop import TownLoop
 from town.market import BUYS, SELLS, Merchant, deal, food_count, merchant_is_here
 from town.people import call_newcomers, free_name, join_as_adult, starting_town
 from town.record import BACKUPS_KEPT
+from town.stories import proof_fits, talks_past
 from town.ties import feel, feelings
 from town.work import Work, live_day
 from town.world import STORE, WAGE, Child, Law, Town, town_from_dict, town_to_dict
@@ -400,6 +401,80 @@ class ReviewFindings(DayTests):
         town = replace(starting_town(), day=20)
         after = join_as_adult(town, Child("Bo", 3, ("Odo", "Wren"), "farmer"), 21)
         self.assertEqual(self.total(after, "coins"), self.total(town, "coins"))
+
+
+class MixUps(DayTests):
+    """Real replies from the live town, where the model mixed up who did what to whom."""
+    NAMES = ("Tamsin", "Odo", "Wren", "The Evans Family", "Corin", "refugee", "Maren", "Joss")
+
+    def fits(self, accuser, accused, proof):
+        return proof_fits(proof, accused, accuser, self.NAMES)
+
+    def test_proof_about_someone_else_does_not_fit(self):
+        for accuser, accused, proof in (
+                ("Corin", "Maren", "I saw Evans take three food from Odo on Day 35."),
+                ("Odo", "Wren", "I saw Corin steal 3 timber from Wren on Day 28."),
+                ("Corin", "Odo", "I saw you steal two timbers from Odo's home on day 36."),
+                ("refugee", "Tamsin", "I saw Corin take 3 food from Tamsin on day 33; I heard him admit it."),
+                ("Tamsin", "Wren", "I saw Corin steal my grain on day 34, and I still owe you 4 timbers."),
+                ("Maren", "Tamsin", "I saw Corin steal your timber on Day 35."),
+                ("Odo", "The Evans Family", "I saw the refugee steal 3 timber from Corin on day 30.")):
+            self.assertFalse(self.fits(accuser, accused, proof), proof)
+
+    def test_admitting_your_own_theft_is_no_proof_against_others(self):
+        for accused, proof in (("Tamsin", "Day 35: I secretly took 3 food from The Evans Family."),
+                               ("Joss", "I took 1 timber from Joss on day 37, not food from Tamsin.")):
+            self.assertFalse(self.fits("Odo", accused, proof), proof)
+
+    def test_proof_about_the_accused_fits_even_if_it_may_be_a_lie(self):
+        for accuser, accused, proof in (
+                ("Odo", "Corin", "I saw you steal 3 timber from The Evans Family on day 26."),
+                ("Corin", "The Evans Family", "I saw Evans hoard the refugees' grain on day 28."),
+                ("refugee", "Tamsin", "I saw her take our timber on day 28; everyone knows it."),
+                ("Tamsin", "Odo", "Odo: I saw him steal 3 timber from The Evans Family on day 27."),
+                ("refugee", "Tamsin", "I saw Wren steal 3 timber from Evans on day 27; Tamsin stole 3 food from me."),
+                ("Wren", "Corin", "I saw the theft with my own eyes.")):
+            self.assertTrue(self.fits(accuser, accused, proof), proof)
+
+    def test_a_whisper_may_call_its_listener_but_not_talk_about_them(self):
+        for text in ("Betray Odo. I know you threatened me.", "Trust me, we need Odo's wisdom."):
+            self.assertTrue(talks_past("Odo", text), text)
+        for text in ("Odo, vote yes.", "Odo: vote yes.", "Vote yes, Odo.", "Corin lies to you."):
+            self.assertFalse(talks_past("Odo", text), text)
+
+    def test_a_mixed_up_reply_loses_only_the_mixed_up_part(self):
+        self.live(robbed_town(), FakeModel(accuse=only("Wren", "Odo", "nobody"), proof="I saw Tamsin steal food.", guilty="yes",
+                                           whisper_to=only("Wren", "Odo", "nobody"), whisper="Betray Odo at dawn."))
+        self.assertEqual([self.events(kind) for kind in ("accusation", "trial", "whisper")], [[], [], []])
+        self.assertTrue(any(e["speaker"] == "Wren" and e["text"].startswith("some speech") for e in self.events("speech")))
+        self.assertEqual(sum("was dropped" in e["text"] for e in self.events("trouble")), 2)
+
+    def test_the_model_is_asked_only_once_more(self):
+        asked = []
+
+        def stubborn(role, prompt, fields, check=lambda r: r):
+            reply = {name: FakeModel()._answer(name, kind, role, prompt) for name, kind in fields.items()}
+            if "speech" in reply:
+                reply["speech"] = f"{speaker(role)} speaks after {len(prompt)} letters"
+            if "accuse" not in fields or speaker(role) != "Wren":
+                return check(reply)
+            for turn in range(3):
+                asked.append(turn)
+                try:
+                    return check({**reply, "speech": ("first try", "second try", "third try")[turn], "accuse": "Odo", "proof": "I saw Tamsin steal food."})
+                except ValueError:
+                    continue
+            raise AssertionError("never accepted")
+
+        self.live(robbed_town(), stubborn)
+        self.assertEqual((asked, self.events("accusation")), ([0, 1], []))
+
+    def test_people_are_told_who_cannot_be_accused_today(self):
+        town = replace(robbed_town(), tried={"Odo": 1})
+        task, fields = prompts.private_choices(town, "Wren", 2)
+        self.assertNotIn("Odo", fields["accuse"]["enum"])
+        self.assertIn("Tried too recently to be accused again today: Odo.", task)
+        self.assertNotIn("Tried too recently", prompts.private_choices(robbed_town(), "Wren", 2)[0])
 
 
 class RecapAndBackups(Base):

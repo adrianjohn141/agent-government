@@ -255,8 +255,12 @@ def private_choices(town, name: str, day: int) -> tuple:
     needs = ("that is enough for a trial today" if enough_accusers(town, 1) else
              "if someone else accuses them too there is a trial today")
     task += (" proof: one thing you saw yourself or were told that proves someone did wrong, or: I have no proof. accuse: "
-             f"without proof, nobody. With proof you may name one person; everyone hears it, and {needs}. A bad plan or a "
-             "disagreement is not a crime. charge: what they did.")
+             f"without proof, nobody. With proof you may name the one who did it, never the one it was done to; everyone "
+             f"hears it, and {needs}. A bad plan or a disagreement is not a crime. charge: what they did.")
+    closed = [n for n in others if n not in open_to_trial]
+    if closed:      # without this, people with proof about someone they cannot name just name someone else
+        task += (f" Tried too recently to be accused again today: {', '.join(closed)}. If your proof is about them, "
+                 "accuse nobody.")
     return task, {**fields, "proof": TEXT, "accuse": choice(["nobody", *open_to_trial]), "charge": choice(charges)}
 
 

@@ -9,6 +9,7 @@ from town.danger import find_dangers
 from town.government import CHANGE, KEEP, holder, may_rally, title_of, with_offices, with_same_offices
 from town.market import food_count
 from town.people import call_newcomers, welcome_newcomers
+from town.stories import proof_fits, talks_past
 from town.weather import WEATHER, day_luck, plan_weather, season_of, weather_for
 from town.work import REST, live_day, possible_work, trade
 from town.world import (COUNCIL_SIZE, NO_LAW, STORE, count_approvals, deciders, leading_plans, make_law, runoff_winner,
@@ -213,20 +214,39 @@ class Day:
         asked = may_rally(self.town, self.day) and name != self.town.law.leader
         if asked:
             task, fields = task + p.rally_choice(self.town), {**fields, "rally": p.YES_NO}
-        replies = []
+        replies, usable = [], [{"speech": "(says nothing)"}]
 
         def check(reply):       # a speech that cannot be used must not cost someone their rally, accusation or whisper
             replies.append(reply)
-            return self._own_words(name)(reply)
+            usable.append(self._own_words(name)(reply))
+            mixed_up = self._mix_ups(name, reply)
+            if mixed_up and len(replies) == 1:      # ask once more; if it is still mixed up, only that part is dropped
+                raise ValueError("; ".join(mixed_up.values()))
+            return usable[-1]
 
-        reply = self._turn(self._as(name), task, fields, check, otherwise={"speech": "(says nothing)"})
-        self._public("speech", name, reply["speech"])
+        self._turn(self._as(name), task, fields, check)
+        self._public("speech", name, usable[-1]["speech"])
         said = replies[-1] if replies else {}
-        dealings.whisper(self, name, said.get("whisper_to"), said.get("whisper", ""))
-        accused = said.get("accuse", "nobody")
-        if said.get("proof", "").strip(" .").lower() in NO_PROOF:
-            accused = "nobody"      # they say so themselves; how good any other proof is, the town must judge
+        mixed_up = self._mix_ups(name, said)
+        for part, problem in mixed_up.items():
+            self._private("trouble", TOWN, f"{name}'s {part} was dropped ({problem}).")
+        if "whisper" not in mixed_up:
+            dealings.whisper(self, name, said.get("whisper_to"), said.get("whisper", ""))
+        accused = "nobody" if "accusation" in mixed_up else self._accused(said)
         return {"rally": asked and said.get("rally") == "yes", "accuse": (accused, said["charge"], said["proof"]) if accused != "nobody" else None}
+
+    def _accused(self, said: dict) -> str:
+        """Who a reply accuses. Nobody if they say themselves that they have no proof; how good any other proof is, the town must judge."""
+        return "nobody" if said.get("proof", "").strip(" .").lower() in NO_PROOF else said.get("accuse", "nobody")
+
+    def _mix_ups(self, name: str, said: dict) -> dict:
+        """What in a reply is about the wrong person, as {part: what is wrong with it}."""
+        found, accused, listener = {}, self._accused(said), said.get("whisper_to", "nobody")
+        if accused != "nobody" and not proof_fits(said["proof"], accused, name, self.town.names()):
+            found["accusation"] = f"the proof does not show {accused} doing wrong, so accuse the one it is about, or nobody"
+        if listener not in ("nobody", name) and talks_past(listener, said.get("whisper", "")):
+            found["whisper"] = f"the whisper is to {listener}, so say you, not {listener}"
+        return found
 
     def _vote(self, plans):
         method = voting_method(self.town)

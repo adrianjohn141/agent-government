@@ -41,6 +41,9 @@
   in the "work" lines are always from code.
 - The town record is the secretary's own words, so it can be wrong or unfair. Code stops it only from inventing deaths
   while nobody has ever died.
+- Code checks that the proof is about the person accused, and that a whisper does not talk about its own listener as
+  someone else (`town/stories.py`). A mixed-up reply is asked for once more, then only that part is dropped and noted as
+  trouble. Code never checks if the proof is true, so people can still lie.
 - Code does not check whether promises in laws are kept. It is up to the town to notice and accuse someone.
 - Backups are on the same disk as the town, so they do not protect against losing the Mac.
 - More people make longer days, because they take turns on one model.
