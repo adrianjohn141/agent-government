@@ -88,9 +88,9 @@ def possible_work(person: Person, town: Town, weather: str) -> dict:
         jobs += [(Work("heal", p.name), f"uses 1 herb, gives {p.name} {makes(person, 'heal', town, weather)} health")
                  for p in town.people if p.health < FULL_HEALTH]
     jobs.append((REST, "gives you 1 extra health"))
-    if weather == "frost" and not town.store.get("timber", 0):
+    if weather == "frost" and town.store.get("timber", 0) < len(town.people):
         uses = {"make tools": 1, "improve the fields": FIELD_COST, "shelter": shelter_cost(person)}
-        jobs = [(work, gives + "; DANGER: leaves you no timber to burn in tonight's frost"
+        jobs = [(work, gives + "; DANGER: leaves you no timber of your own to burn in tonight's frost"
                  if work.kind in uses and timber - uses[work.kind] < 1 else gives) for work, gives in jobs]
     return {work.label(person.name): (work, gives) for work, gives in jobs}
 
@@ -148,13 +148,31 @@ def _collect(town: Town, law: Law) -> tuple:
     return town, given
 
 
-def _use(town: Town, item: str, need: int) -> tuple:
-    """Everyone uses their own first, then the weakest are served from the store, one piece at a time."""
+def _may_use_store(town: Town) -> list:
+    return [p for p in town.people if town.law.store_for == "anyone" or p.given]
+
+
+def store_queue(town: Town, weather: str, works: dict, luck) -> tuple:
+    """Who will need the store tonight, looking ahead without changing anything. Returns ({name: food needed}, food there)."""
+    town, _, _ = _do_work(town, works, weather, luck)
+    town, _ = _collect(town, town.law)
+    needs = {p.name: FOOD_NEEDED_PER_DAY - p.items.get("food", 0) for p in _may_use_store(town)}
+    return {name: need for name, need in needs.items() if need > 0}, town.store.get("food", 0)
+
+
+def _use(town: Town, item: str, need: int, first: tuple = ()) -> tuple:
+    """Everyone uses their own, then anyone the storekeeper put `first` gets a full share from the store, in order.
+    After that the weakest are served, one piece at a time."""
     used = {}
     for person in town.people:
         used[person.name] = min(need, person.items.get(item, 0))
         town = town.with_person(replace(person, items=add_items(person.items, {item: -used[person.name]})))
-    allowed = sorted((p for p in town.people if town.law.store_for == "anyone" or p.given), key=lambda p: p.health)
+    allowed = sorted(_may_use_store(town), key=lambda p: p.health)
+    for name in first:
+        if any(p.name == name for p in allowed):
+            portion = min(need - used[name], town.store.get(item, 0))
+            used[name] += portion
+            town = replace(town, store=add_items(town.store, {item: -portion}))
     for _ in range(need):
         for person in allowed:
             if used[person.name] < need and town.store.get(item, 0):
@@ -171,12 +189,12 @@ def _spoil(town: Town) -> Town:
                    people=tuple(replace(p, items=rot(p.items, FOOD_THAT_KEEPS)) for p in town.people))
 
 
-def live_day(town: Town, weather: str, works: dict, luck) -> tuple:
-    """Work, share, eat, face the weather. `luck()` gives numbers from 0 to 1. Returns (town, reports, gifts)."""
+def live_day(town: Town, weather: str, works: dict, luck, first: tuple = ()) -> tuple:
+    """Work, share, eat, face the weather. `luck()` gives numbers from 0 to 1. `first` eat first from the store. Returns (town, reports, gifts)."""
     start = {p.name: p.health for p in town.people}
     town, did, healing = _do_work(town, works, weather, luck)
     town, given = _collect(town, town.law)
-    town, ate = _use(town, "food", FOOD_NEEDED_PER_DAY)
+    town, ate = _use(town, "food", FOOD_NEEDED_PER_DAY, first)
     burned = {}
     if weather == "frost":
         town, burned = _use(town, "timber", 1)

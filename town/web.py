@@ -76,7 +76,8 @@ class Handler(BaseHTTPRequestHandler):
                         "events": record.events_of(day["day"], _number(query, "after") or 0)}
 
     def _progress(self, record, _):
-        return {"history": record.history(), "highlights": record.highlights(), "headlines": record.headlines()}
+        return {"history": record.history(), "highlights": record.highlights(), "headlines": record.headlines(),
+                "deaths": record.deaths()}
 
     def do_POST(self):
         length = self.headers.get("Content-Length", "")

@@ -81,6 +81,7 @@ main { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr)
 
 .people { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 24px; }
 .person { display: grid; gap: 14px; align-content: start; box-shadow: var(--shadow-small); }
+.post { margin-top: 4px; color: var(--violet); font-weight: 600; overflow-wrap: anywhere; }
 .meter { height: 10px; border-radius: 9999px; background: #E6E3F5; overflow: hidden; }
 .meter span { display: block; height: 100%; border-radius: 9999px; background: var(--violet); }
 .meter.low span { background: var(--alarm); }
@@ -105,6 +106,15 @@ summary { cursor: pointer; color: var(--violet); font-weight: 500; min-height: 3
 .chart .dot { fill: var(--violet); stroke: #fff; stroke-width: 2; }
 .chart .cross { stroke: var(--support); stroke-width: 1; }
 .chart text { fill: var(--support); font-size: 13px; }
+
+.deaths-toggle { margin-top: 24px; }
+.deaths { margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 16px; }
+.deaths[hidden] { display: none; }
+.deaths > p { grid-column: 1 / -1; }
+.death { background: var(--alarm-wash); color: #5E0A22; border-radius: 16px; padding: 18px 20px; overflow-wrap: anywhere; }
+.death .cause { color: var(--alarm); font-weight: 600; }
+.death ol { margin-top: 10px; display: grid; gap: 6px; }
+.death b { font-weight: 600; margin-right: 6px; }
 
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 24px; }
 .history { margin-top: 12px; max-height: 420px; overflow-y: auto; }

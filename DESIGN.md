@@ -7,7 +7,13 @@
   clerk is told this. It is kept out of the townspeople's prompts, and marked "Only you see this" on the page.
 - **Votes, thoughts and diaries are private** between agents. You can read them.
 - **Warnings are a promise.** Each morning code works out who could die if they do nothing for two days. It uses
-  today's weather only, so it cannot give away a storm the clerk is planning. It checks again after a new law.
+  today's weather only, so it cannot give away a storm the clerk is planning. It checks again after a new
+  law, an election and every trade. A storekeeper may serve anyone last, so each person is judged as if they were.
+- **Elections are on fixed days.** Every 30 days, so nobody in power can put one off. If a holder dies, the post stays
+  empty until the next election or a new law. With a dead leader or council, the whole town decides.
+- **The clerk cannot remove anyone.** It can only call a vote. Losing power leaves the rest of the law as it was.
+- **What agents write cannot pass for a fact.** Speeches are one line, promises and the town record cannot close their
+  own quotation marks, and a post cannot be called "leader", "clerk" or someone's name.
 - **A day counts only when it is finished.** Luck depends only on the town and the day number, so replaying a day
   gives the same dice. The agents may still say different things.
 - **Announcements wait at night.** One posted after work ends is read the next morning, so everyone hears it.
@@ -20,6 +26,8 @@
 
 - The 9B model sometimes misremembers or accuses people of things that did not happen. The facts on the cards and
   in the "work" lines are always from code.
+- The town record is the secretary's own words, so it can be wrong or unfair. Code stops it only from inventing deaths
+  while nobody has ever died.
 - Promises in laws are shown, but nobody checks whether they are kept.
 - More people make longer days, because they take turns on one model.
 - The security scan flags the model address, the file paths and the weather dice. Checked by hand: the address is

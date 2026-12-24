@@ -50,7 +50,9 @@ def ask(system: str, prompt: str, fields: dict, check=lambda reply: reply, post=
             choice = post(body)["choices"][0]
             if choice.get("finish_reason") == "length":
                 raise ValueError("it was too long")
-            return check(json.loads(choice["message"]["content"]))
+            reply = json.loads(choice["message"]["content"])
+            json.dumps(reply, ensure_ascii=False).encode()      # half an emoji cannot be saved: a ValueError, so ask again
+            return check(reply)
         except (ValueError, KeyError, IndexError, TypeError) as error:
             problem = str(error)
     raise BadReply(f"no usable reply after {TRIES} tries: {problem}")

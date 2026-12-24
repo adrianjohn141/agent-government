@@ -4,16 +4,19 @@ import tempfile
 import threading
 import time
 import unittest
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
 from tests.fake_model import FakeModel
 from town.brain import ModelAsleep
+from town.day import Day
 from town.loop import TownLoop
 from town.people import starting_town
 from town.record import Record
 from town.web import TownServer
+from town.world import Law
 
 
 def until(ready, seconds=10):
@@ -33,6 +36,32 @@ class Base(unittest.TestCase):
         self.open_record = partial(Record, self.folder / "t.db")
         self.record = self.open_record()
         self.addCleanup(self.record.close)
+
+
+class Deaths(Base):
+    def test_who_died_and_how(self):
+        town = starting_town()
+        self.record.load_town(lambda: town)
+        self.assertEqual(self.record.deaths(), {"total": 0, "people": []})
+        odo = replace(town.person("Odo"), items={"food": 0}, health=2)
+        town = replace(town.with_person(odo), law=Law("x", "x", store_for="givers", day=1))
+        for _ in range(2):
+            town = Day(town, self.record, FakeModel(work="rest")).live()
+        found = self.record.deaths()
+        self.assertEqual(found["total"], 1)
+        [person] = found["people"]
+        self.assertEqual([person[k] for k in ("name", "job", "arrived", "day", "cause")], ["Odo", town.dead[0][1], 0, 2, "hunger"])
+        self.assertEqual(person["last_days"], [{"day": 1, "text": "Chose to rest, had nothing to eat. Health 1 of 10 (-1)."},
+                                               {"day": 2, "text": "Chose to rest, had nothing to eat. Health 0 of 10 (-1)."}])
+
+    def test_a_death_shows_before_the_day_is_over_and_long_lists_are_cut(self):
+        town = replace(starting_town(), day=4, dead=(("Ann", "hunter", 3, "the storm"), ("Bo", "healer", 4, "hunger")))
+        self.record.load_town(lambda: replace(town, dead=town.dead[:1]))
+        self.record.show_day(town, "spring")
+        found = self.record.deaths(limit=1)
+        self.assertEqual((found["total"], [p["name"] for p in found["people"]]), (2, ["Bo"]))
+        self.record.show_day(replace(town, dead=tuple((f"P{i}", "healer", 4, "hunger") for i in range(6))), "spring")
+        self.assertEqual(self.record.deaths()["total"], 7)
 
 
 class Loop(Base):

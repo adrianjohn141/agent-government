@@ -4,11 +4,16 @@ SECRET: only `clerk_secret_role` may mention that the clerk controls weather and
 Nothing a townsperson sees, and nothing the clerk says in public, may be built from it.
 """
 from town.agents_file import EDITS, LONGEST_LINE, MOST_LINES, numbered
+from town.government import CHANGE, KEEP, NONE, duties, in_power, next_election
 from town.people import JOB_ITEMS, LARGEST_TOWN
 from town.weather import MAX_LENGTH, MAX_WAIT, WEATHER, season_of
 from town.work import SHELTER_COST, SHELTER_COST_BUILDER
-from town.world import FOOD_NEEDED_PER_DAY, FULL_HEALTH, ITEMS, MAX_SHARE, METHODS, STORE_RULES, voting_method
+from town.world import (COUNCIL_SIZE, ELECTION_EVERY, FOOD_NEEDED_PER_DAY, FULL_HEALTH, ITEMS, MAX_SHARE, METHODS, POSTS,
+                        STORE_RULES, voting_method)
 
+MOST_ORDERS = MOST_SERVED_FIRST = 3
+ORDERS = ("farm", "forage", "cut timber", "gather herbs")     # jobs anyone can always do
+LONGEST_RECORD = 600
 TEXT = {"type": "string"}
 YES_NO = {"type": "string", "enum": ["yes", "no"]}
 CLERK_ROLE = ("You are the clerk of a tiny town. You run its meetings. You are neutral: you never vote, never take a "
@@ -33,15 +38,21 @@ def _looks(person) -> str:
 
 def situation(town, day: int) -> str:
     """Public facts that anyone in the square could see."""
-    law = town.law.describe() if town.law.day else ("There is no law yet. Nobody has to share, and to make a law, "
+    law = town.law.describe(town.names()) if town.law.day else ("There is no law yet. Nobody has to share, and to make a law, "
                                                     "more than half must say yes.")
     if town.law.method == "leader" and voting_method(town) == "majority":
         law += f" But {town.law.leader} is dead, so changes now need more than half."
+    if town.law.method == "council" and voting_method(town) == "majority":
+        law += " But the whole council is dead, so changes now need more than half."
+    if town.law.posts or town.law.method in ("leader", "council"):
+        law += f" Every post is up for election every {ELECTION_EVERY} days, next on day {next_election(day)}."
+    record = (f'\nThe town record, in the words of {town.chronicle_by} on day {town.chronicle_day}, who may be wrong: "{town.chronicle}"'
+              if town.chronicle else "")
     dead = ", ".join(f"{name} (day {when}, {cause})" for name, _, when, cause in town.dead[-3:])
     return (f"It is day {day}, {season_of(day)}. Weather today: {WEATHER[town.weather]}. "
             f"The common store holds {listing(town.store)}. "
             f"People: {', '.join(f'{p.name} the {p.job} ({_looks(p)}, {'has a' if p.shelter else 'no'} shelter)' for p in town.people)}. "
-            f"The law: {law}" + (f" Recently died: {dead}." if dead else " Nobody has died in this town."))
+            f"The law: {law}" + (f" Recently died: {dead}." if dead else " Nobody has died in this town.") + record)
 
 
 def _food_left(person) -> str:
@@ -61,6 +72,7 @@ def person_role(person, town, day: int) -> str:
             "Missing food costs health, and at 0 health you die for good. Each person does one job a day. A shelter "
             f"protects only the one person it was built for, and costs a builder {SHELTER_COST_BUILDER} timber or anyone "
             f"else {SHELTER_COST}.\n"
+            f"{' '.join(duties(town, person.name))}\n"
             f"What you remember: {memory}\n"
             "Speak as yourself, in plain words, in two or three short sentences. Look after your own interests, and "
             "disagree when you disagree. Do not repeat what was already said. The notice board in the square shows "
@@ -110,12 +122,99 @@ def proposal_task(town) -> tuple:
             f"{'; '.join(f'{k} = {v}' for k, v in METHODS.items())}. leader: a name only if method is leader, otherwise "
             f"nobody. food_share and timber_share: 0 to {MAX_SHARE}, the most each person must give the common store each "
             f"day. store_for: {'; '.join(f'{k} = {v}' for k, v in STORE_RULES.items())}. rule: one promise in your own "
-            "words that everyone must keep, or none. title: a short name. speech: what you say to the town; it must "
+            "words that everyone must keep, or none. "
+            f"offices: a council or officials. {KEEP} = leave them as they are, {CHANGE} = you name them next, "
+            f"{NONE} = nobody holds a post. There can be a work chief who orders people to farm, a storekeeper who decides who "
+            "eats first in a shortage, and a secretary who writes the town's history. title: a short name. speech: what you say to the town; it must "
             "match your choices, in under 50 words.")
     fields = {"propose": YES_NO, "method": choice(METHODS), "leader": choice([*town.names(), "nobody"]),
               "food_share": whole(0, MAX_SHARE), "timber_share": whole(0, MAX_SHARE), "store_for": choice(STORE_RULES),
-              "rule": TEXT, "title": TEXT, "speech": TEXT}
+              "rule": TEXT, "offices": choice((KEEP, CHANGE, NONE)), "title": TEXT, "speech": TEXT}
     return task, fields
+
+
+def offices_task(town, law) -> tuple:
+    """The second half of a proposal: who sits where. Asked only of people who want to change the posts."""
+    names = ["nobody", *town.names()]
+    task = (f'Your plan "{law.title}": {law.describe(town.names())}\nNow name who holds which post in your plan. You may pick anyone, '
+            "yourself too, or nobody for a post you do not want. " +
+            " ".join(f"{post}: may {what.removeprefix('may ')}." for post, what in POSTS.items()) +
+            " For each post, the matching title is the name you want to give it, in 1 to 3 words. It names a job, so it "
+            "must not be a slogan, a person's name or the title of the plan. ")
+    fields = {}
+    if law.method == "council":
+        task += (f"council_name: what the council is called. member_1 to member_{COUNCIL_SIZE[1]}: at least "
+                 f"{COUNCIL_SIZE[0]} different people, then nobody. ")
+        fields = {"council_name": TEXT, **{f"member_{i + 1}": choice(names) for i in range(COUNCIL_SIZE[1])}}
+    for post in POSTS:
+        fields |= {post: choice(names), f"{post}_title": TEXT}
+    return task, fields
+
+
+def rally_choice(town) -> str:
+    return (f" rally: {' and '.join(in_power(town))} decide{'s' if len(in_power(town)) == 1 else ''} the law for everyone. If "
+            "they rule as tyrants, say yes to stand up in public and rally to the clerk, who can call a vote to remove them. "
+            "Otherwise no.")
+
+
+def ruling_task(town, rallied: list, rulers: str) -> tuple:
+    return (f"{len(rallied)} of {len(town.people)} people ({', '.join(rallied)}) rally to you against {rulers}, calling it "
+            "tyranny. Judge only by the facts above. Tyranny means using power for oneself while others suffer, or silencing "
+            "the town. Harsh words or bad luck are not tyranny. Calling a vote is not taking a side. tyranny: yes calls a vote where the whole town decides whether "
+            "to remove them; no means no vote today. speech: give your reason to the town, without proposing a solution.",
+            {"speech": TEXT, "tyranny": YES_NO})
+
+
+def recall_task(rulers: str) -> tuple:
+    return (f"The clerk has called a vote on {rulers}. Vote in secret. remove: yes takes away their power to decide the law, "
+            "so that more than half of the town decides instead; no keeps them. reason: one honest sentence.",
+            {"reason": TEXT, "remove": YES_NO})
+
+
+def ballot_task(town, seats: dict, names: dict) -> tuple:
+    fields = {"reason": TEXT}
+    for what in seats:
+        fields |= {"council_1": choice(town.names()), "council_2": choice(town.names())} if what == "council" else {
+            what: choice(town.names())}
+    lines = [f"council_1 and council_2: the two people you most want on {names[what]}" if what == "council" else
+             f"{what}: who should be {names[what]}" for what in seats]
+    return ("It is election day. Vote in secret. You may vote for anyone, yourself too. Think of what they have done, not "
+            f"only what they say. reason: one honest sentence. {'. '.join(lines)}."), fields
+
+
+def orders_task(town, title: str, others: list) -> tuple:
+    task = (f"You are the {title}. You may order up to {MOST_ORDERS} people to do a job today. They may refuse, but "
+            f"everyone will hear of it. The town eats {FOOD_NEEDED_PER_DAY * len(town.people)} food a day and the common "
+            f"store holds {town.store.get('food', 0)}. Only farm and forage bring food; herbs heal but nobody can eat them. person_1 to person_{MOST_ORDERS}: a name, or nobody. job_1 to "
+            f"job_{MOST_ORDERS}: their job. speech: say why, in one sentence.")
+    fields = {"speech": TEXT}
+    for i in range(MOST_ORDERS):
+        fields |= {f"person_{i + 1}": choice(["nobody", *others]), f"job_{i + 1}": choice(ORDERS)}
+    return task, fields
+
+
+def order_received(chief: str, title: str, order: str) -> str:
+    return (f"\n\n{chief}, the {title}, has ordered you to {order} today. Choose {order} to obey. If you choose anything "
+            "else, you refuse, and everyone will hear it. answer: what you say to them in public, one sentence.")
+
+
+def serving_task(town, title: str, waiting: dict, food: int) -> tuple:
+    line = ", ".join(f"{name} needs {need} ({_looks(town.person(name))})" for name, need in waiting.items())
+    task = (f"You are the {title}. Tonight the common store holds {food} food, which is not enough. Waiting: {line}. "
+            f"serve_1 to serve_{MOST_SERVED_FIRST}: who eats first, in order, or nobody. Whatever is left goes to the "
+            "weakest. speech: tell the town why, in one sentence.")
+    fields = {"speech": TEXT}
+    return task, {**fields, **{f"serve_{i + 1}": choice(["nobody", *waiting]) for i in range(MOST_SERVED_FIRST)}}
+
+
+def record_task(town, title: str, facts: str) -> tuple:
+    lost = (f"Dead: {', '.join(name for name, *_ in town.dead)}." if town.dead else
+            "Nobody has ever died here, so do not write about death.")
+    task = (f"You are the {title}. Rewrite the official town record: the whole history that matters, in under 70 words. "
+            "Everyone will read it, and newcomers will know the town only through it. Keep laws, elections, promises "
+            f"and who did what. Alive today: {', '.join(town.names())}. {lost} What is written now: {town.chronicle or '(nothing yet)'}\n"
+            f"What happened today:\n{facts}")
+    return task, {"record": TEXT}
 
 
 def debate_task(name: str) -> str:

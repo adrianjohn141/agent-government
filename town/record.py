@@ -5,13 +5,15 @@ from datetime import datetime
 from pathlib import Path
 
 from town.agents_file import write_files
+from town.work import DayReport
 from town.world import town_from_dict, town_to_dict
 
 DB_PATH = Path(__file__).parent.parent / "data" / "government.db"
 MAX_NOTICE_LENGTH = 500
 NOTICES_AT_ONCE = 3          # the rest wait for the next turn, so a pile of them cannot swamp the town
 DEATHS_SHOWN = 3
-BIG_NEWS = ("law", "death", "arrival")
+LAST_DAYS = 5                # how far back the page explains a death
+BIG_NEWS = ("law", "election", "recall", "death", "arrival")
 SECRET_FIELDS = ("planned", "coming")
 TABLES = """
 PRAGMA journal_mode=WAL;
@@ -34,7 +36,8 @@ def snapshot(town) -> dict:
     """The town as the page shows it: no diaries (they are events) and none of the clerk's plans."""
     data = {k: v for k, v in town_to_dict(town).items() if k not in SECRET_FIELDS and k not in ("topics", "seed")}
     people = [{k: v for k, v in person.items() if k not in ("diary", "story")} for person in data["people"]]
-    return {**data, "people": people, "dead": data["dead"][-DEATHS_SHOWN:]}
+    today = sum(day == town.day for _, _, day, _ in town.dead)      # all of today's, which are not in the saved town yet
+    return {**data, "people": people, "dead": data["dead"][-max(DEATHS_SHOWN, today):]}
 
 
 class Record:
@@ -139,17 +142,38 @@ class Record:
         return self.db.execute("SELECT COALESCE(MIN(id), 0) FROM events WHERE day = ?", (day,)).fetchone()[0]
 
     def highlights(self, limit: int = 40) -> list:
-        return self._rows("SELECT day, kind, speaker, text FROM events WHERE kind IN (?, ?, ?) ORDER BY id DESC LIMIT ?",
+        return self._rows("SELECT day, kind, speaker, text FROM events WHERE kind IN (?, ?, ?, ?, ?) ORDER BY id DESC LIMIT ?",
                           (*BIG_NEWS, limit))
 
     def news_version(self) -> str:
         """Changes whenever the charts, headlines or big news on the page are out of date."""
         done = self.db.execute("SELECT MAX(day) FROM days WHERE done = 1").fetchone()[0]
-        newest = self.db.execute("SELECT MAX(id) FROM events WHERE kind IN (?, ?, ?)", BIG_NEWS).fetchone()[0]
+        newest = self.db.execute("SELECT MAX(id) FROM events WHERE kind IN (?, ?, ?, ?, ?)", BIG_NEWS).fetchone()[0]
         return f"{done}-{newest}"
 
     def headlines(self, limit: int = 30) -> list:
         return self._rows("SELECT day, season, headline FROM days WHERE done = 1 ORDER BY day DESC LIMIT ?", (limit,))
+
+    def deaths(self, limit: int = 100) -> dict:
+        """Who died, newest first, with their last few days. Names are never reused, so a name is one person."""
+        saved = self.db.execute("SELECT town FROM state").fetchone()
+        today = self.day()
+        # the saved town knows every death up to the last finished day; today's snapshot adds any since
+        dead = {d[0]: d for town in (saved and json.loads(saved["town"]), today and today["town"]) if town for d in town["dead"]}
+        newest = list(dead.values())[::-1]
+        return {"total": len(newest), "people": [self._death(*d) for d in newest[:limit]]}
+
+    def _death(self, name, job, day, cause) -> dict:
+        before = self.day(day - 1)
+        arrived = next((p["arrived"] for p in before["town"]["people"] if p["name"] == name), day) if before else day
+        rows = self._rows("SELECT day, data FROM events WHERE day BETWEEN ? AND ? AND kind = 'work' ORDER BY id",
+                          (day - LAST_DAYS + 1, day))
+        def told(report):
+            text = DayReport(**report).text().removeprefix(f"{name} ")
+            return text[:1].upper() + text[1:]
+        last = [{"day": row["day"], "text": told(report)}
+                for row in rows for report in json.loads(row["data"]) or [] if report["name"] == name]
+        return {"name": name, "job": job, "arrived": arrived, "day": day, "cause": cause, "last_days": last}
 
     def history(self, points: int = 300) -> list:
         """Item and health totals for up to `points` complete days, evenly spread, always with the latest."""
