@@ -49,11 +49,14 @@ You can only post public announcements, on the page or from a terminal:
 5. **Diary.** The secretary, if there is one, rewrites the town record. Each person writes a diary line and may change
    one line of their own `AGENTS.md`, note how they feel about someone, and pick who to spend the evening with.
 
-## Coins and the merchant
+## Weather and newcomers
 
 - A flood stops all crops, but people can still forage. Floods only come if you announce one. Announced weather can last
   up to 10 days and start up to 3 days ahead.
 - Announced newcomers can arrive until the town has 14 adults.
+
+## Coins and the merchant
+
 - Any day of work except rest earns 2 coins. New coins come only from work, the merchant and the few that newcomers bring.
 - The common store sells food and timber for 1 coin each. Nothing in it is free. The coins stay in the store.
 - The merchant comes every 5 days. Anyone with coins or goods can deal. If there is a storekeeper, they can also deal
