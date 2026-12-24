@@ -199,3 +199,5 @@ Use `--db data/restored.db` each time you want to carry on with that town.
 | `town/web.py`, `page/` | The live page |
 
 Why it is built this way: [DESIGN.md](DESIGN.md)
+
+Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). Shared under the [MIT licence](LICENSE).
