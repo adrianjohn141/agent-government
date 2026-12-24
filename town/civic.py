@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from town.consequences import appeal
 from town.family import related
+from town.government import TAKEN
 from town.learning import record
 from town.mind import (
     bond,
@@ -18,7 +19,7 @@ from town.mind import (
     standing,
 )
 from town.work import trade
-from town.world import ITEMS, STORE, add_items
+from town.world import ITEMS, STORE, add_items, tidy
 
 ACTIONS = (
     "none",
@@ -30,7 +31,6 @@ ACTIONS = (
     "extend",
     "apologize",
     "forgive",
-    "separate",
     "teach",
     "ask advice",
     "paid training",
@@ -50,7 +50,6 @@ ACTIONS = (
     "cooperate",
     "leave business",
     "appeal",
-    "marry",
     "admire",
     "mediate",
     "campaign",
@@ -77,6 +76,13 @@ def announce(day, c, event):
             shift(standing(m, c["by"]), reliability=delta, credit=delta, honesty=delta // 2)
             if p.name == c["to"]:
                 change(day.town, p.name, c["by"], 1 if delta > 0 else -1, msg)
+
+
+def may_be_called(town, name: str) -> bool:
+    """A group or custom may not carry the name of a person, the clerk, the board, the town or its store."""
+    def plain(text):
+        return " ".join(re.findall(r"[^\W_]+", text.lower())).removeprefix("the ")
+    return plain(name) not in {plain(taken) for taken in (*TAKEN, STORE, *town.names())}
 
 
 def promise(day, by, to, item, amount, days, origin="personal"):
@@ -148,7 +154,7 @@ def act(day, name, reply):
     s = day.town.society
     m = s["minds"][name]
     p, q = day.town.person(name), day.town.person(other)
-    topic = " ".join(reply["topic_detail"].split())[:55]
+    topic = tidy(reply["topic_detail"])[:55]
     skill = reply["skill"]
 
     def public(msg, kind="alliance"):
@@ -157,7 +163,7 @@ def act(day, name, reply):
 
     if action == "campaign":
         if topic:
-            public("campaigns for " + topic)
+            public(f'campaigns with the words "{topic}"')
             practice(m, "persuasion", day.day)
             shift(m["politics"], power=3)
             shift(m["traits"], ambition=1)
@@ -204,25 +210,27 @@ def act(day, name, reply):
                 public("now works as a " + job)
     if action in ("join", "leave"):
         old = m["faction"]
+        if action == "join" and not may_be_called(day.town, topic) or action == "leave" and not old:
+            return
         if old:
             s["movements"][old].remove(name)
         m["faction"] = topic if action == "join" else ""
         if m["faction"]:
             s["movements"].setdefault(topic, []).append(name)
-        public("joined " + topic if m["faction"] else "left " + old)
-    if action in ("found custom", "observe custom") and topic:
+        public(f'joined the group "{topic}"' if m["faction"] else f'left the group "{tidy(old)}"')
+    if action in ("found custom", "observe custom") and may_be_called(day.town, topic):
         if action == "found custom":
             s["customs"].setdefault(topic, dict(founder=name, since=day.day, followers=[]))
         c = s["customs"].get(topic)
         if c and name not in c["followers"]:
             c["followers"].append(name)
             shift(m["values"], tradition=3)
-            public("observes " + topic, "culture")
+            public(f'observes the custom "{topic}"', "culture")
     if action == "buy plot" and name not in s["land"] and len(s["land"]) < 5 and p.items.get("coins", 0) >= 8:
         day.town = trade(day.town, name, STORE, {"coins": 8}, {})
         s["land"][name] = day.day
         public("bought a farm plot for 8 coins", "project")
-    if action in ("insure", "deposit", "withdraw") and "bank" in s["projects"]:
+    if action == "withdraw" or action in ("insure", "deposit") and "bank" in s["projects"]:     # savings outlast the building
         bank = s["treasury"]
         key = "#insurance" if action == "insure" else name
         n = 2 if action == "insure" else amount
@@ -237,14 +245,6 @@ def act(day, name, reply):
         if action == "insure":
             m["insured"] = day.day + 15
         public(f"used bank service {action} for {abs(n)} coins", "project")
-    if action == "separate" and day.town.person(p.partner):
-        for a, b in ((name, p.partner), (p.partner, name)):
-            day.town = day.town.with_person(replace(day.town.person(a), partner=""))
-            react(s["minds"][a], day.day, b, sadness=35, grief=20)
-            bond(s["minds"][a], b).update(former=True, married=False)
-        key = "|".join(sorted((name, p.partner)))
-        day.town = replace(day.town, evenings={k: v for k, v in day.town.evenings.items() if k != key})
-        public("separated from " + p.partner, "home")
     if action == "investigate":
         practice(m, "investigation", day.day)
         for b in m["beliefs"]:
@@ -273,11 +273,7 @@ def act(day, name, reply):
                     shift(bond(side, two), resentment=-(3 + m["skills"]["diplomacy"] // 10))
             practice(m, "diplomacy", day.day)
             public(f"mediated between {other} and {topic}")
-    if action == "marry" and (
-        bond(m, other).get("married") or p.partner != other or q.partner != name or related(day.town, name, other)
-    ):
-        return
-    if action in ("request loan", "ask advice", "paid training", "ally", "cooperate", "marry"):
+    if action in ("request loan", "ask advice", "paid training", "ally", "cooperate"):
         m.setdefault("requests", {})[other] = dict(
             day=day.day, action=action, item=item, amount=amount, days=days, skill=skill
         )
@@ -285,15 +281,6 @@ def act(day, name, reply):
     request = peer.get("requests", {}).get(name, {})
     if day.day - request.get("day", -100) > 5:
         request = {}
-    if action == "marry" and request.get("action") == action:
-        for one, two in ((m, other), (peer, name)):
-            bond(one, two)["married"] = True
-            one["requests"].pop(two, None)
-            react(one, day.day, two, love=20, loyalty=25, happiness=20)
-        public(f"married {other} by mutual agreement", "home")
-        key = "home:" + "|".join(sorted((name, other)))
-        record(peer, day.day, "marriage", "Married " + name, target=name, chain=key)
-        m["history"][-1]["chain"] = key
     if action == "grant loan" and request.get("action") == "request loan" and request["item"] == item:
         if request["amount"] == amount and request["days"] == days and p.items.get(item, 0) >= amount:
             if promise(day, other, name, item, amount, days, "loan"):
@@ -398,6 +385,8 @@ def generations(day):
                 if owned is not None:
                     s["land"].setdefault(heir, day.day)
             record(m, day.day, "estate", f"{savings} bank coins to {heir}. Plot ownership reviewed.")
+        elif savings:       # banished: it goes with them, like the coins they carry
+            record(m, day.day, "savings", f"Left with {savings} coins from the bank.")
         for group in s["customs"].values():
             if name in group["followers"]:
                 group["followers"].remove(name)

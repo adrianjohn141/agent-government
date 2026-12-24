@@ -189,7 +189,7 @@ def evening(day, picks: dict):
             other = previous[old]
             for one,two in ((old,other), (other,old)):
                 m = day.town.society["minds"][one]
-                mind.bond(m,two).update(former=True, married=False)
+                mind.bond(m,two).update(former=True)
                 mind.react(m,day.day,two,grief=20,sadness=30,jealousy=15)
         for one,two in ((a,b),(b,a)):
             m = day.town.society["minds"][one]

@@ -4,6 +4,8 @@ from town.mind import shift
 from town.weather import day_luck
 
 STOCK = {"farm": "soil", "forage": "wildlife", "cut timber": "forest", "gather herbs": "water"}
+WEAR, REGROWTH = 8, 4        # wear if the whole town works one stock: about half the town can work it for ever
+MEAL = 2                     # tired land never takes a worker's own food for the day
 PROJECTS = {
     "irrigation": "farm",
     "granary": "farm",
@@ -70,19 +72,19 @@ def adjust(town, person, kind, base):
         bonus += int("workshop" in projects)
     if kind in STOCK and any(v == "cooperate" and person.name in k.split("|") for k, v in s["alliances"].items()):
         bonus += 1
-    return max(0, base + bonus - int(m["needs"].get("energy", 100) < 15))
+    made = max(0, base + bonus - int(m["needs"].get("energy", 100) < 15))
+    return max(made, min(base, MEAL)) if kind in ("farm", "forage") else made
 
 
 def cycle(town, reports, works):
     s = town.society
     stock = s["resources"]
-    shift(stock, soil=3, forest=2, wildlife=3, water={"drought": -12, "rain": 16, "flood": 20}.get(town.weather, 3))
-    for r in reports:
-        kind = works[r.name].kind
-        if kind in STOCK and r.produced:
-            shift(stock, **{STOCK[kind]: -4})
-            if kind == "farm":
-                shift(stock, water=-1 if "irrigation" in s["projects"] else -2)
+    worked = [works[r.name].kind for r in reports if r.produced]
+    share = {kind: worked.count(kind) / len(reports) for kind in STOCK}
+    wear = {STOCK[kind]: WEAR * part for kind, part in share.items()}
+    wear["water"] += share["farm"] * (2 if "irrigation" in s["projects"] else 4)
+    rain = {"drought": -12, "rain": 16, "flood": 20}.get(town.weather, REGROWTH)
+    shift(stock, **{key: (rain if key == "water" else REGROWTH) - wear[key] for key in stock})
     for k in list(s["projects"]):
         s["projects"][k] -= 4 if town.weather in ("storm", "flood") else 1
         if s["projects"][k] <= 0:

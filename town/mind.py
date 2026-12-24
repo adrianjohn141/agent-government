@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import replace
 
 from town.family import related
+from town.world import tidy
 from town.weather import day_luck
 
 TRAITS = (
@@ -104,7 +105,7 @@ def init(town, person):
         if other != name:
             bond(m, other)["trust"] = round(50 + (trust - 50) / 4)
     for custom in upbringing.get("customs", []):
-        remember(m, town.day, "tradition", f"My household observed {custom}", "", 80, "family account")
+        remember(m, town.day, "tradition", f'My household observed the custom "{tidy(custom)}"', "", 80, "family account")
     for other, (score, why) in person.ties.items():
         shift(bond(m, other), trust=score * 9, resentment=max(0, -score * 9))
         remember(m, town.day, "relationship", why, other, 65, "prior impression")
@@ -140,6 +141,9 @@ def prepare(town):
     for m in state["minds"].values():
         m["episodes"] = []
         m["decisions"] = []
+        # saves from when these were offered: townspeople must find families out for themselves
+        m["goals"] = [g for g in m["goals"] if g.get("measure", g["title"]) != "raise a family"]
+        m["requests"] = {n: r for n, r in m.get("requests", {}).items() if r["action"] != "marry"}
     town = replace(town, society=state)
     for p in town.people:
         if p.name not in state["minds"]:
@@ -274,7 +278,7 @@ def dawn(town):
             for title, custom in town.society["customs"].items():
                 if p.name in custom["followers"]:
                     react(m, town.day, title, happiness=6, loneliness=-8)
-                    remember(m, town.day, "tradition", "Observed " + title, "", 60)
+                    remember(m, town.day, "tradition", f'Observed the custom "{tidy(title)}"', "", 60)
         update_needs(town, p)
 
 
@@ -354,6 +358,13 @@ def claim(m, day, speaker, text, subject, mode="hearsay"):
             )
         ]
     )[-32:]
+
+
+def _in_their_words(kind, text) -> bool:
+    """Public lines that carry what someone said are remembered as their words, not as a fact."""
+    if kind in ("alliance", "culture", "trial"):
+        return '"' in text
+    return kind in ("refusal", "defiance") or kind == "trade" and " accepted: " in text
 
 
 def observe(town, day, kind, speaker, text, data):
@@ -441,5 +452,5 @@ def observe(town, day, kind, speaker, text, data):
             else 72
             if kind in ("law", "verdict", "theft")
             else 40,
-            "public record",
+            f"{speaker} said" if _in_their_words(kind, text) else "public record",
         )

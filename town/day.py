@@ -500,7 +500,7 @@ class Day:
         dealings.open_market(self, self.town.names())
         orders = offices.give_orders(self)
         for name in self.town.names():
-            self.works = {**self.works, name: self._choose_work(name, orders.get(name))}
+            self.works = {**self.works, name: self._choose_work(name, orders.get(name) if holder(self.town, "work_chief") else None)}
             self._warn()        # a job can use up the timber someone needs tonight
         self._show()
         phase("Night", self.day)

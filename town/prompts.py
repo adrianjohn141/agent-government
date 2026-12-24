@@ -305,7 +305,7 @@ def work_task(jobs: dict, person, town, others: list) -> tuple:
              "For a loan match the request. Pay or extend a specific resource debt. Paid training offers coins. "
              "Use topic_detail for a named party, custom, appeal grounds or private advice. Ally and cooperate require mutual choice. "
              "Admire privately. Mediate with_person and the person in topic_detail. Job change needs 40 skill. A plot costs 8 coins. Insurance costs 2 for 15 days. Use none when unsure. Predict trade_chance for acceptance and theft_chance for obtaining goods, -1 if unsure.")
-    fields.update(trade_chance=whole(-1,100), theft_chance=whole(-1,100), chance=whole(-1,100), initiative=choice(a for a in civic.ACTIONS if a != "marry" or partner_of(town,person.name)), with_person=choice(["nobody", *others]),
+    fields.update(trade_chance=whole(-1,100), theft_chance=whole(-1,100), chance=whole(-1,100), initiative=choice(civic.ACTIONS), with_person=choice(["nobody", *others]),
                   resource=choice(ITEMS), quantity=whole(1,20), within=whole(1,30), skill=choice(mind.SKILLS), topic_detail=TEXT)
     return task, fields
 

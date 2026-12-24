@@ -1,10 +1,9 @@
 """Starts the local model through LM Studio when needed, and puts it away afterwards."""
 import json
 import subprocess
-import urllib.request
 from pathlib import Path
 
-from town.brain import ADDRESS, MODEL
+from town.brain import ADDRESS, MODEL, _open
 
 LMS = Path.home() / ".lmstudio" / "bin" / "lms"
 SOURCE_MODEL = "qwen/qwen3.5-9b"
@@ -31,7 +30,7 @@ class ModelServer:
     def _loaded(self) -> bool | None:
         """True or False if the server answers, None if it does not."""
         try:
-            with urllib.request.urlopen(f"{self.address}/api/v0/models", timeout=5) as response:
+            with _open(f"{self.address}/api/v0/models", 5, local=True) as response:
                 models = json.load(response)["data"]
             return any(m.get("id") == self.model and m.get("state", "loaded") == "loaded" for m in models)
         except (OSError, ValueError, KeyError):
@@ -39,6 +38,8 @@ class ModelServer:
 
     def wake(self):
         """Safe to call at any time; does only what is missing."""
+        if (self.address, self.model) != (ADDRESS, MODEL):
+            return      # a model or address of your own: you start it, so the page never names the wrong model
         loaded = self._loaded()
         if loaded is None:
             self.started_server = self._lms("server", "start", "--port", "1234") or self.started_server

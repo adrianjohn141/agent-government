@@ -389,7 +389,7 @@ async function biography(){
  const n=state.name,tab=state.tab,b=await read("profile",{name:n,limit:500}),q=b.person;
  const watching=listPref("watch").includes(n);
  const watch=btn(watching?"Watching":"Watch",()=>{watch.textContent=toggle("watch",n)?"Watching":"Watch"});
- const intro=div("person-intro",portrait(q,data.day),div("",h(cap(q.job)+" · "+age(q)),p([b.alive?"Arrived day "+q.arrived:"Last known record",q.partner,q.faction,q.mood,...risk(q)].filter(Boolean).join(" · "))),watch);
+ const intro=div("person-intro",portrait(q,b.last_seen),div("",h(cap(q.job)+" · "+age(q,b.last_seen)),p([b.alive?"Arrived day "+q.arrived:"Last known record",q.partner,q.faction,q.mood,...risk(q)].filter(Boolean).join(" · "))),watch);
  const tabs=div("tools tabs",...Object.entries({overview:"Overview",mind:"Mind",choices:"Choices",society:"Society",diary:"Diary",rules:"AGENTS.md",history:"Activity"}).map(([k,label])=>{
   const a=btn(label,()=>profile(n,k),tab===k?"active":"plain");a.dataset.tab=k;return a;
  }));
@@ -410,8 +410,16 @@ async function biography(){
  }
  return div("paper",intro,tabs,body);
 }
+function pastTownsfolk({people:past,total}){
+ const list=div("inset",...past.map(q=>div("past-person",link(q.name,()=>profile(q.name)),txt(cap(q.job)+" · day "+q.arrived+" to "+q.day),p(q.fate==="banished"?"Banished"+(q.cause?". "+q.cause:""):"Died of "+q.cause),more("Last days",...q.last_days.map(d=>p("Day "+d.day+". "+d.text))))),!past.length&&empty("Nobody has died or been banished."),total>past.length&&p("Showing the latest "+past.length+"."));
+ list.hidden=!pref("past",false);
+ const label=()=>(list.hidden?"Show":"Hide")+" past townsfolk ("+total+")";
+ const button=btn(label(),()=>{list.hidden=!list.hidden;save("past",!list.hidden);button.textContent=label();button.setAttribute("aria-expanded",String(!list.hidden))});
+ button.id="past-toggle";button.setAttribute("aria-expanded",String(!list.hidden));
+ return el("section","paper",button,list);
+}
 async function homes(){
- const {dead}=await read("households");
+ const past=await read("households");
  const seen=new Set(),rows=[];
  for(const q of data.town.people){
   if(seen.has(q.name))continue;
@@ -419,7 +427,7 @@ async function homes(){
   const kids=data.town.children.filter(c=>c.parents.some(n=>family.some(r=>r.name===n)));
   rows.push(div("inset",family.map(q=>div("person-name-line",portrait(q,data.day),link(q.name,()=>profile(q.name)),txt(cap(q.job)))),p(family.some(q=>q.shelter)?"Sheltered":"No shelter"),...kids.map(c=>p(c.name+" · child"))));
  }
- return div("",div("paper cards",rows),panel("Past townsfolk",...(data.town.gone||[]).map(([n,d])=>div("pair",link(n,()=>profile(n)),txt("Banished · Day "+d))),...dead.map(([n,job,d,why])=>div("pair",link(n,()=>profile(n)),txt(job+" · Day "+d+" · "+why))),!dead.length&&!data.town.gone?.length&&empty()));
+ return div("",div("paper cards",rows),pastTownsfolk(past));
 }
 function relationships(){
  const t=data.town,names=namesOptions(),box=div("graph"),compare=div("inset"),positions=new Map();

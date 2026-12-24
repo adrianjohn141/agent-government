@@ -118,13 +118,13 @@ def appeal(day, name, grounds):
     jurors = [n for n in day.town.names() if n != name]
     if not case or not grounds or not jurors:
         return
-    day._public("trial", name, f"{name} appeals the decision of day {case['day']}. {grounds}")
+    day._public("trial", name, f'{name} appeals the decision of day {case["day"]}, saying "{grounds}"')
     day.ballot_chain = case["chain"]
     votes = 0
     for juror in jurors:
         reply = day._turn(
             day._as(juror),
-            f"Prior judgment: {case['outcome']} Appeal: {grounds}. "
+            f'Prior judgment: {case["outcome"]} {name} says "{grounds}". '
             "Based on what you know, overturn this conviction? Give a short reason.",
             {"overturn": {"type": "string", "enum": ["yes", "no"]}, "reason": {"type": "string"}},
         )

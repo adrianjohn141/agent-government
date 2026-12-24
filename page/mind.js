@@ -201,7 +201,7 @@ export function renderMind(body, data, tab, openBio, jump) {
   names.delete(data.name);
   for (const n of names) {
     const b = m.bonds[n];
-    const title = [n, b?.mentor && "mentor", b?.married && "spouse", b?.former && "former partner", n === data.person.partner && "partner",
+    const title = [n, b?.mentor && "mentor", b?.former && "former partner", n === data.person.partner && "partner",
       b?.affection >= 60 && "close", b?.resentment >= 50 && "resentful"].filter(Boolean).join(" · ");
     const pair = panel(network, title);
     pair.append(button("Open biography", () => openBio(n)));

@@ -1,21 +1,52 @@
 # Agent government
 
 A clerk (the lead agent) and a town of agents (the sub-agents) who have to feed themselves, survive the weather
-and work out how to govern each other. Days run until you stop them. Agents take turns on an Azure Foundry OpenAI
-model deployment, or optionally on a local LM Studio model.
+and work out how to govern each other. Days run until you stop them. Agents take turns on one local model, and nothing
+leaves your computer, unless you choose a cloud model yourself.
 
 ## What you need
 
 - Python 3.12 or newer. There is nothing to install with pip
-- An Azure Foundry OpenAI resource and deployed chat model (such as `gpt-4.1-mini`, `gpt-4o-mini`, or `gpt-5-mini`)
-- Optional local mode: [LM Studio](https://lmstudio.ai) with `qwen/qwen3.5-9b` downloaded
+- [LM Studio](https://lmstudio.ai) with the `qwen/qwen3.5-9b` model downloaded, and about 6 GB of memory free for it
+  (built and tested on a Mac, an M5 with 16 GB)
+- Or, if you choose it, a cloud model: see [Use a cloud model](#use-a-cloud-model)
 
 A sample of what five days look like: [transcripts/trial-town.md](transcripts/trial-town.md) (from an early version).
 
-## Configure Azure Foundry OpenAI
+## Run it
+
+    python3.12 run.py
+
+Then open http://127.0.0.1:8750. It starts LM Studio's server and loads the 9B model if needed, and puts away
+only what it started. Press Ctrl-C to stop. Next time it carries on from the last finished day; a day that was
+cut short is played again.
+
+If something kills it outright, the model stays loaded until it has been idle for 30 minutes.
+
+| Option | What it does |
+|---|---|
+| `--days 20` | Stop after day 20 |
+| `--keep-awake` | Stop the computer from sleeping while it runs (Windows and macOS) |
+| `--db data/other.db` | Use a different town. A new file name starts a new town |
+| `--port 8751` | Use another port |
+| `--provider azure` / `--provider local` | Choose the local model (default) or Azure Foundry OpenAI |
+| `--endpoint URL` | Override `AZURE_OPENAI_ENDPOINT` (or the address of a local model on this computer, which you start yourself) |
+| `--deployment NAME` | Override `AZURE_OPENAI_DEPLOYMENT` (or local model name) |
+| `--api-version VERSION` | Override `AZURE_OPENAI_API_VERSION` |
+| `--reasoning-effort LEVEL` | Override `AZURE_OPENAI_REASONING_EFFORT` |
+| `--max-tokens N` | Override `AZURE_OPENAI_MAX_TOKENS` |
+
+## Use a cloud model
+
+This is off unless you ask for it with `--provider azure`, or `MODEL_PROVIDER=azure` in `.env`. Having a key set is not
+enough to turn it on. **Everything the townspeople read and say, and your announcements, is then sent to that service,
+and it can cost money.** There is no spending limit in this program, so set one with the service.
+
+It works with Azure Foundry OpenAI and a deployed chat model, such as `gpt-4.1-mini`, `gpt-4o-mini` or `gpt-5-mini`.
 
 Copy `.env.example` to `.env` (or export the same variables in your shell):
 
+    MODEL_PROVIDER=azure
     AZURE_OPENAI_ENDPOINT=https://YOUR-RESOURCE-NAME.services.ai.azure.com/openai/v1/
     AZURE_OPENAI_DEPLOYMENT=gpt-4.1-mini
     AZURE_OPENAI_API_KEY=your-api-key
@@ -35,26 +66,6 @@ Optional variables:
 - `AZURE_OPENAI_MAX_TOKENS`: override the per-turn completion token limit (defaults to `1000`, or `2000` for reasoning models)
 - `AZURE_OPENAI_TEMPERATURE`: override temperature (omitted automatically for reasoning models that do not allow custom temperature)
 
-## Run it
-
-    python run.py
-
-Then open http://127.0.0.1:8750. Press Ctrl-C to stop. Next time it carries on from the last finished day; a day that was
-cut short is played again.
-
-| Option | What it does |
-|---|---|
-| `--days 20` | Stop after day 20 |
-| `--keep-awake` | Stop the computer from sleeping while it runs (Windows and macOS) |
-| `--db data/other.db` | Use a different town. A new file name starts a new town |
-| `--port 8751` | Use another port |
-| `--provider azure` / `--provider local` | Choose Azure Foundry OpenAI (default) or local LM Studio |
-| `--endpoint URL` | Override `AZURE_OPENAI_ENDPOINT` (or local LM Studio address) |
-| `--deployment NAME` | Override `AZURE_OPENAI_DEPLOYMENT` (or local model name) |
-| `--api-version VERSION` | Override `AZURE_OPENAI_API_VERSION` |
-| `--reasoning-effort LEVEL` | Override `AZURE_OPENAI_REASONING_EFFORT` |
-| `--max-tokens N` | Override `AZURE_OPENAI_MAX_TOKENS` |
-
 ## Observer interface
 
 The main page opens the town overview. The original single-page interface is still available at [/classic](http://127.0.0.1:8750/classic). Restart the Python server after upgrading to load the new routes. A partial day runs again from the last completed save.
@@ -69,9 +80,9 @@ The main page opens the town overview. The original single-page interface is sti
 
 You can post public announcements on the page or from a terminal.
 
-    python announce.py "A storm is coming."
+    python3.12 announce.py "A storm is coming."
 
-`announce.py` posts to the main town only. Run the tests with `python -m unittest`.
+`announce.py` posts to the main town only. Run the tests with `python3.12 -m unittest`.
 
 ## A day
 
@@ -162,7 +173,7 @@ to vote to remove a leader or council; then everyone decides the law again. A fa
 Each person's file is in `data/government-agents/<Name>/AGENTS.md`. Only its owner can change it: edits you make
 by hand are replaced.
 
-On the page, **Show past townsfolk** under the progress charts lists everyone who died or was banished: the cause or
+On the page, **Show past townsfolk** under Households, or under the progress charts on the classic page, lists everyone who died or was banished: the cause or
 the verdict, and what that person did and ate in their last five days.
 
 **While you were away** appears when you come back after at least one finished day: big news, and the worst fight.

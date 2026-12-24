@@ -2,6 +2,7 @@
 import json
 import re
 import sqlite3
+import zlib
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
@@ -61,6 +62,15 @@ def snapshot(town) -> dict:
         data["environment"] = town.society["resources"]
     today = sum(day == town.day for _, _, day, _ in town.dead)      # all of today's, which are not in the saved town yet
     return {**data, "people": people, "dead": data["dead"][-max(DEATHS_SHOWN, today):]}
+
+
+def pack(data) -> bytes:
+    return zlib.compress(json.dumps(data, ensure_ascii=False).encode(), 6)
+
+
+def unpack(saved):
+    """Towns saved before samples were packed have them as plain text."""
+    return json.loads(zlib.decompress(saved) if isinstance(saved, bytes) else saved)
 
 
 def _escape_like(text: str) -> str:
@@ -200,7 +210,7 @@ class Record:
                 sample["plan"] = next((r for r in m["plans"] if r["day"]==town.day), None)
                 sample["memories"] = m.get("episodes", [])
                 self.db.execute("INSERT OR REPLACE INTO lives VALUES(?,?,?,?)",
-                                (name, town.day, json.dumps(sample), json.dumps(m) if m.get("ended") else None))
+                                (name, town.day, pack(sample), pack(m) if m.get("ended") else None))
             self.db.execute("UPDATE state SET town = ?", (json.dumps(town_to_dict(town)),))
         self._write_agents_files(town, died)
 
@@ -286,7 +296,7 @@ class Record:
     def headlines(self, limit: int = 30) -> list:
         return self._rows("SELECT day, season, headline FROM days WHERE done = 1 ORDER BY day DESC LIMIT ?", (limit,))
 
-    def past_townsfolk(self, limit: int = 100) -> dict:
+    def past_townsfolk(self, limit: int = 100, until: int | None = None) -> dict:
         """Who died or was banished, newest first, with their last few days. Names are never reused, so a name is one person."""
         saved = self.db.execute("SELECT town FROM state").fetchone()
         today = self.day()
@@ -294,7 +304,7 @@ class Record:
         towns = [town for town in (saved and json.loads(saved["town"]), today and today["town"]) if town]
         left = {name: (name, day, "banished", self._charge(name, day)) for town in towns for name, day in town.get("gone", ())}
         left |= {name: (name, day, "died", cause) for town in towns for name, _, day, cause in town["dead"]}
-        newest = sorted(left.values(), key=lambda one: one[1])[::-1]
+        newest = sorted((one for one in left.values() if until is None or one[1] <= until), key=lambda one: one[1])[::-1]
         jobs = {name: job for town in towns for name, job, _, _ in town["dead"]}
         return {"total": len(newest), "people": [self._past(*one, jobs.get(one[0])) for one in newest[:limit]]}
 
@@ -480,8 +490,8 @@ class Record:
                                   (target,)).fetchone()
             if not row:
                 return None
-            m = json.loads(row[0])
-        timeline = [{"day":day, **json.loads(sample)} for day, sample in self.db.execute(
+            m = unpack(row[0])
+        timeline = [{"day":day, **unpack(sample)} for day, sample in self.db.execute(
             "SELECT day,sample FROM lives WHERE name=? ORDER BY day", (target,))]
         peers = {n:dict(mood=v["emotions"], faction=v["faction"], opinion=v["bonds"].get(target),
                         reputation=v["reputation"].get(target)) for n,v in minds.items() if not v.get("ended")}

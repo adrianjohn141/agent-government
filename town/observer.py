@@ -1,7 +1,8 @@
 """Day-bounded projections for the local observer. No simulation decisions here."""
 import json
 import re
-import zlib
+
+from town.record import pack, unpack
 
 COLLECTIONS = {
     "laws": ("law", "proposal", "result","count","vote"),
@@ -26,12 +27,12 @@ def archive(db,town):
             continue
         rows.append((name,{k:v for k,v in m.items() if k not in ("decisions","episodes","history")}))
     db.executemany("INSERT OR REPLACE INTO portraits VALUES(?,?,?)",
-        [(town.day,n,zlib.compress(json.dumps(data,ensure_ascii=False).encode(),3)) for n,data in rows])
+        [(town.day,n,pack(data)) for n,data in rows])
 
 
 def frame(db,day,name):
     row=db.execute("SELECT payload FROM portraits WHERE day=? AND name=?",(day,name)).fetchone()
-    return json.loads(zlib.decompress(row[0])) if row else {}
+    return unpack(row[0]) if row else {}
 
 
 def visible(p,viewer):
@@ -111,6 +112,7 @@ def read(record,params):
     section=arg("section","overview")
     focus=arg("name")
     target=town
+    last_seen=day
     if section=="profile":
         person=next((p for p in town["people"] if p["name"]==focus),None)
         if not person:
@@ -120,6 +122,7 @@ def read(record,params):
             person=found["person"]
             scope=min(scope,found["day"]+1)
             target=found["town"]
+            last_seen=found["day"]
         m=frame(db,scope,focus) if viewer in ("*",focus) else {}
         if not m and viewer in ("*",focus):
             if scope==record.finished_day():
@@ -127,12 +130,12 @@ def read(record,params):
             if not m and focus not in names:
                 row=db.execute("SELECT archive FROM lives WHERE name=? AND day<=? AND archive IS NOT NULL ORDER BY day DESC LIMIT 1",(focus,scope)).fetchone()
                 if row:
-                    m=json.loads(row[0])
+                    m=unpack(row[0])
         if m:
             for key in ("resources","customs","discoveries","movements","alliances","land","projects","treasury"):
                 community.setdefault(key,{})
             community.setdefault("contracts",[])
-        bio=dict(person=visible(person,viewer),name=focus,current_day=day,psychology=None,
+        bio=dict(person=visible(person,viewer),name=focus,current_day=day,last_seen=last_seen,psychology=None,
                  alive=focus in names,as_of=scope,law=target["law"])
         if m:
             peers={}
@@ -141,7 +144,7 @@ def read(record,params):
                     v=frame(db,scope,n) or saved_minds.get(n)
                     if v:
                         peers[n]=dict(mood=v["emotions"],opinion=v["bonds"].get(focus),reputation=v["reputation"].get(focus))
-            samples=[dict(day=d,**json.loads(sample)) for d,sample in db.execute(
+            samples=[dict(day=d,**unpack(sample)) for d,sample in db.execute(
                 "SELECT day,sample FROM lives WHERE name=? AND day<=? ORDER BY day",(focus,scope))]
             bio["psychology"]=dict(mind=m,peers=peers,timeline=samples,community=community,lineage=community.get("lineage",{}),
                 observer_links=record._incident_followups(focus,scope) if viewer=="*" else {},
@@ -149,10 +152,7 @@ def read(record,params):
         bio["entries"]=events(record,viewer,day,speaker=focus,limit=min(2000,number("limit",150)))
         return bio
     if section=="households":
-        row=db.execute("SELECT town FROM state").fetchone()
-        deaths={d[0]:d for d in json.loads(row[0])["dead"] if d[2]<=day} if row else {}
-        deaths.update({d[0]:d for d in town["dead"]})
-        return dict(dead=list(deaths.values())[::-1])
+        return record.past_townsfolk(until=day)
     if section=="statistics":
         rows=[]
         start=number("start",max(0,day-90))

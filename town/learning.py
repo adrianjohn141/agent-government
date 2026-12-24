@@ -24,7 +24,6 @@ GOALS = (
     "teach successors",
     "support the store",
     "repair trust",
-    "raise a family",
     "personal",
 )
 HORIZONS = ("immediate", "short", "medium", "lifetime", "legacy")
@@ -205,7 +204,6 @@ def reflect(town, p, reply):
             "teach successors": m["skills"]["teaching"] * 4,
             "support the store": 10 * p.given,
             "repair trust": m["bonds"].get(goal["target"], {}).get("trust", 0) * 1.25,
-            "raise a family": 100 * any(p.name in parents for parents in town.lineage.values()),
         }
         measure = goal.get("measure", goal["title"])
         goal["progress"] = (
@@ -263,7 +261,7 @@ def context(town, name, task):
         b, rep = m["bonds"].get(n, {}), m["reputation"].get(n, {})
         ties.append(
             f"{n}: trust {b.get('trust', 50)}, affection {b.get('affection', 0)}, resentment {b.get('resentment', 0)}, "
-            f"attraction {b.get('attraction', 0)}, reliability {rep.get('reliability', 50)}, leadership {rep.get('leadership', 50)}"
+            f"reliability {rep.get('reliability', 50)}, leadership {rep.get('leadership', 50)}"
         )
     stats = sorted(
         m["strategies"].items(), key=lambda pair: (town.weather in pair[0], pair[1]["last"]), reverse=True
@@ -282,7 +280,7 @@ def context(town, name, task):
     return "\n".join(
         [
             "Your private perspective. Feelings can conflict. Judge claims for yourself. Use experience to choose.",
-            f"Emotions: {top(m['emotions'], 7)}. Unmet needs: {top(m['needs'], 4, True)}.",
+            f"Emotions: {top(m['emotions'], 7)}. Unmet needs: {top({k: v for k, v in m['needs'].items() if k != 'legacy'}, 4, True)}.",
             f"Character: {top(m['traits'])}. Values: {top(m['values'])}. Politics: {top(m['politics'])}.",
             f"Bank savings: {s['treasury'].get(name, 0)}. Insured through day {m.get('insured', 0)}.",
             f"Goals: {today}. Previous plan: {m['plans'][-1]['plan'] if m['plans'] else ''}",
@@ -319,7 +317,7 @@ def context(town, name, task):
             "Lessons (tentative): " + " | ".join(l["text"] for l in m["lessons"][-3:]),
             "Observed production: " + " | ".join(facts[:5]),
             "Successful outcomes: " + ", ".join(f"{k} {v['wins']}/{v['attempts']}" for k, v in stats[:5]),
-            f"Environment /100: {s['resources']}. Public works: {s['projects']}. Land: {s['land']}.",
-            f"Political groups: {s['movements']}. Your group: {m['faction']}. Customs: {list(s['customs'])[-4:]}",
+            f"Environment /100, under 45 gives smaller harvests: {s['resources']}. Public works: {s['projects']}. Land: {s['land']}.",
+            f"Political groups, by the names their members chose: {s['movements']}. Your group: {m['faction']}. Customs: {list(s['customs'])[-4:]}",
         ]
     )[:5400]

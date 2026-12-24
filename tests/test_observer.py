@@ -1,10 +1,12 @@
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tests.simulate import simulate
 from town.loop import TownLoop
 from town.observer import read
+from town.people import starting_town
 from town.record import Record
 
 
@@ -52,6 +54,18 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(self.view("statistics",day=2)["series"][-1]["day"],2)
         self.assertEqual(set(self.view(day=2)["phases"]),{"Morning","Meeting","Work","Night","Diary"})
         self.assertFalse(self.view(day=0)["community"])
+
+    def test_past_townsfolk_follow_the_chosen_day_and_count_everyone(self):
+        r = Record(":memory:")
+        self.addCleanup(r.close)
+        town = r.load_town(starting_town)
+        dead = tuple((f"P{i}", "farmer", 1 if i < 20 else 3, "hunger") for i in range(120))
+        r.finish_day(replace(town, day=1), "")
+        r.show_day(replace(town, day=3, dead=dead), "Spring")
+        r.finish_day(replace(town, day=3, dead=dead), "")
+        self.assertEqual((r.past_townsfolk(until=1)["total"], len(r.past_townsfolk(until=1)["people"])), (20, 20))
+        self.assertEqual((r.past_townsfolk()["total"], len(r.past_townsfolk()["people"])), (120, 100))
+        self.assertEqual(self.view("households")["total"], 0)
 
     def test_controls(self):
         loop = TownLoop()

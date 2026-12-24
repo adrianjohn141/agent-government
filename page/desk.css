@@ -182,3 +182,8 @@ dialog.quick{margin:0 0 0 auto;border-radius:0;height:100dvh;max-height:none;wid
 .psy-lead{background:#1d4035;border-radius:4px}
 .psy-lead h3{color:#fff9e8}
 .psy-lead small{color:#edd39d}
+#past-toggle{margin:var(--pad)}
+#past-toggle+.inset{padding-top:0}
+.past-person{padding:12px 0;border-top:1px solid var(--border)}
+.past-person>.link{margin-right:8px}
+.past-person>.fold{border:0;margin:0;padding:0}

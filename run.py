@@ -84,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
     options.add_argument("--days", type=int, help="stop after this day number")
     options.add_argument("--db", type=Path, default=DB_PATH, help="use a different town file")
     options.add_argument("--keep-awake", action="store_true", help="stop the computer from sleeping while this runs")
-    options.add_argument("--provider", choices=("azure", "local"), help="model provider (default: azure)")
+    options.add_argument("--provider", choices=("azure", "local"), help="model provider (default: local; azure sends the town's words to the cloud and can cost money)")
     options.add_argument("--endpoint", help="Azure Foundry OpenAI endpoint URL (or local LM Studio address)")
     options.add_argument("--deployment", "--model", dest="model",
                          help="Azure Foundry OpenAI deployment name (or local model name)")
@@ -133,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
             signal.signal(sig, signal.default_int_handler)
 
     if config.provider == "azure":
+        print("Cloud model: everything the townspeople read and say is sent to it, and it can cost money.", flush=True)
         host = urllib.parse.urlsplit(config.chat_url()).netloc
         print(f"Using Azure Foundry OpenAI deployment {config.model or '(from URL)'} at {host}", flush=True)
     else:

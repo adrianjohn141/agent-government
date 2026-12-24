@@ -52,13 +52,13 @@ presented to the model. Announcements remain the user’s only intervention in t
 | Law | A passed rule such as `give 3 food to Common store in 5 days` commits its author. Use an exact living name or `Common store` and a valid item. Free-form promises are judged by residents. Overdue contracts allow a charge of breaking a promise. |
 | Lending | A borrower must first request the terms. A lender can match them within five days and must have the goods. The transfer and repayment commitment occur together. |
 | Justice | Residents may investigate, accuse and appeal. An appeal asks the other residents to reconsider. A majority can overturn the conviction and reverse its reputation penalty. Previously paid fines stay paid. Banished people no longer take turns. |
-| Relationships | People can privately admire, seek company, apologize, mediate, forgive, separate or reconcile. Marriage requires agreement by both adults sharing a household. Close relatives are excluded. Children remain protected and do not take turns until adulthood. |
+| Relationships | People can privately admire, seek company, apologize, mediate, forgive or reconcile. Homes are found out, not offered as a choice: see the README. Children remain protected and do not take turns until adulthood. |
 | Learning | Practice gives diminishing returns. Skills can decline after disuse. Curious observers learn from capable workers. Teaching can be free or paid by a prior offer. A resident with 40 in farming, timber cutting, healing or foraging can enter the corresponding profession. |
 | Politics | Residents can campaign, join or leave self-named groups, agree to alliances, break pacts and relinquish office. Political attitudes, experience in office, reputation and personal history inform decisions. Existing election and recall rules still count the votes. |
 | Culture | Residents name customs and choose whether to observe them. Shared traditions reappear every ten days. Children can carry memories of household customs, stories, attitudes, scarcity and skills into adult life. The simulation leaves the meanings of holidays, philosophies and social norms to the agents. |
 | Enterprise | Mutual cooperative pacts improve harvesting. A plot costs eight coins and increases farm yield. Up to five plots can be held. On death, savings follow family succession or return to the common store. An eligible heir can inherit a plot. |
-| Banking | A working bank accepts deposits and withdrawals up to the depositor’s balance. Insurance costs two coins and covers the next 15 days. A sick participant below six health can receive up to four coins from the available pool. No new coins are created by the bank. |
-| Environment | Farming, foraging, logging and herb gathering draw on soil, wildlife, forests and water. Resources regenerate, drought drains water and storms damage projects. Restoration work replenishes a stock by 20. Low stocks and exhaustion reduce production. |
+| Banking | A working bank accepts deposits. Savings can be taken out even if the bank has worn out. Insurance costs two coins and covers the next 15 days. A sick participant below six health can receive up to four coins from the available pool. No new coins are created by the bank. |
+| Environment | Farming, foraging, logging and herb gathering draw on soil, wildlife, forests and water. Wear depends on the share of the town using a stock, and about half the town can use one for ever. Drought drains water and storms damage projects. Restoration work replenishes a stock by 20. Low stocks and exhaustion reduce production, but a farmer or forager still gets the day's own food if the weather allows it. |
 | Discovery | Research costs two timber and can fail. Skill raises the odds. Construction costs another two timber after discovery. Active projects start at 60 durability. Maintenance adds 40 up to 120. Irrigation supports crops, granaries and preservation reduce spoilage, schools accelerate teaching, workshops aid tools, reinforcement protects shelters, and a bank enables financial services. |
 
 ## Storage and verification
@@ -69,10 +69,10 @@ compact summary. Detailed samples load on demand. Database size grows with recor
 
 Run from the project root with Python 3.12 or newer.
 
-```powershell
-python -m unittest
-python -m tests.simulate --days 1000 --seeds 1 17 35
-python -m tests.simulate --days 1000 --seeds 1 17 35 --follow
+```bash
+python3.12 -m unittest
+python3.12 -m tests.simulate --days 1000 --seeds 1 17 35
+python3.12 -m tests.simulate --days 1000 --seeds 1 17 35 --follow
 ```
 
 The first simulation always farms. The second follows the full recommendation, including reserves, current yields,

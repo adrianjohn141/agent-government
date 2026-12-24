@@ -1,5 +1,6 @@
-"""Talks to Azure Foundry OpenAI (or optionally a local LM Studio server)."""
+"""Talks to the model: LM Studio on this computer, or Azure Foundry OpenAI if you choose it. Nothing leaves the computer unless you do."""
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -16,6 +17,7 @@ MAX_TOKENS = 500
 AZURE_MAX_TOKENS = 1000
 AZURE_REASONING_MAX_TOKENS = 2000
 TRIES = 3
+MOST_REJECTED = 3        # turns in a row a cloud model may reject before the town waits for you to look
 
 _STRICT_UNSUPPORTED = frozenset({
     "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
@@ -39,6 +41,34 @@ class ModelAsleep(RuntimeError):
 
 class ModelConfigError(RuntimeError):
     """Required model configuration or credentials are missing or rejected."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would take the key to another address, so it counts as a refusal."""
+
+    def redirect_request(self, *_):
+        return None
+
+
+def _open(request, timeout, local=False):
+    """A local request also skips any proxy, which would take it off this computer."""
+    skip_proxy = [urllib.request.ProxyHandler({})] if local else []
+    return urllib.request.build_opener(_NoRedirect, *skip_proxy).open(request, timeout=timeout)
+
+
+def is_this_computer(url: str) -> bool:
+    host = urllib.parse.urlsplit(url).hostname or ""
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _checked_secret(value: str, name: str) -> str:
+    """A badly pasted key is refused here, without repeating it, so it can never reach the town file or the page."""
+    if value and not re.fullmatch(r"[!-~]+", value):
+        raise ModelConfigError(f"{name} has spaces, line breaks or odd characters in it. Paste only the key itself.")
+    return value
 
 
 def load_dotenv(path: Path | None = None) -> None:
@@ -91,7 +121,7 @@ def azure_chat_url(endpoint: str, deployment: str = "", api_version: str = "") -
     if not raw:
         raise ModelConfigError("AZURE_OPENAI_ENDPOINT is not set.")
     parsed = urllib.parse.urlsplit(raw)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if not parsed.netloc or not (parsed.scheme == "https" or parsed.scheme == "http" and is_this_computer(raw)):
         raise ModelConfigError(f"AZURE_OPENAI_ENDPOINT must be an https:// URL (got {raw!r}).")
     path = parsed.path.rstrip("/")
     query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
@@ -124,7 +154,7 @@ def azure_chat_url(endpoint: str, deployment: str = "", api_version: str = "") -
 
 @dataclass(frozen=True)
 class ModelConfig:
-    provider: str = "azure"
+    provider: str = "local"
     endpoint: str = ""
     model: str = ""
     api_key: str = ""
@@ -142,7 +172,7 @@ class ModelConfig:
             source = os.environ
         else:
             source = env
-        provider = (overrides.get("provider") or source.get("MODEL_PROVIDER") or "azure").strip().lower()
+        provider = (overrides.get("provider") or source.get("MODEL_PROVIDER") or "local").strip().lower()
         if provider not in ("azure", "local"):
             raise ModelConfigError(f"Unknown MODEL_PROVIDER {provider!r}. Use 'azure' or 'local'.")
         if provider == "local":
@@ -210,7 +240,12 @@ class ModelConfig:
 
     def validate(self) -> None:
         if self.provider != "azure":
+            if not is_this_computer(self.chat_url()):
+                raise ModelConfigError("The local model must be on this computer, such as http://127.0.0.1:1234. "
+                                       "To use a cloud model, choose --provider azure.")
             return
+        _checked_secret(self.api_key, "AZURE_OPENAI_API_KEY")
+        _checked_secret(self.bearer_token, "AZURE_OPENAI_BEARER_TOKEN")
         missing = []
         if not self.endpoint:
             missing.append("AZURE_OPENAI_ENDPOINT")
@@ -221,7 +256,7 @@ class ModelConfig:
         if missing:
             raise ModelConfigError(
                 "Azure Foundry OpenAI is not configured. Missing: " + ", ".join(missing)
-                + ". Set them in your environment, in a .env file, or via CLI flags (or run with --provider local)."
+                + ". Set them in your environment, in a .env file, or via CLI flags, or run without --provider azure to use the local model."
             )
         self.chat_url()
 
@@ -273,6 +308,7 @@ class ModelClient:
     def __init__(self, config: ModelConfig):
         self.config = config
         self.total_tokens = 0
+        self._rejected = 0      # turns in a row
         self._drop_temperature = (
             config.provider == "azure"
             and (
@@ -319,6 +355,11 @@ class ModelClient:
             return updated
         return None
 
+    def _without_secrets(self, text: str) -> str:
+        for secret in filter(None, (self.config.api_key, self.config.bearer_token)):
+            text = text.replace(secret, "(key hidden)")
+        return text
+
     def post(self, body: dict) -> dict:
         self.config.validate()
         url = self.config.chat_url()
@@ -328,11 +369,13 @@ class ModelClient:
         for _ in range(3):
             request = urllib.request.Request(url, json.dumps(payload).encode(), headers)
             try:
-                with urllib.request.urlopen(request, timeout=self.config.timeout) as response:
-                    return json.load(response)
+                with _open(request, self.config.timeout, is_this_computer(url)) as response:
+                    answer = json.load(response)
+                self._rejected = 0
+                return answer
             except urllib.error.HTTPError as error:
                 try:
-                    reason = error.read()[:500].decode(errors="replace")
+                    reason = self._without_secrets(error.read().decode(errors="replace"))[:500]
                     retry_after = _retry_after(error)
                 finally:
                     error.close()
@@ -346,9 +389,10 @@ class ModelClient:
                         raise BadReply("the question was too long for the model") from error
                     if "content_filter" in lower or "content management policy" in lower:
                         raise BadReply("the reply was blocked by the Azure content filter") from error
-                    if self.config.provider == "azure":
-                        raise ModelConfigError(f"Azure OpenAI rejected the request (400): {reason}") from error
-                if error.code in (401, 403, 404) and self.config.provider == "azure":
+                    self._rejected += 1
+                    if self.config.provider == "azure" and self._rejected < MOST_REJECTED:
+                        raise BadReply(f"Azure OpenAI rejected the request (400): {reason}") from error
+                if error.code == 401 and self.config.provider == "azure":       # a new key needs a restart anyway
                     raise ModelConfigError(f"Azure OpenAI refused ({error.code}): {reason}") from error
                 if error.code == 429:
                     raise ModelAsleep(f"{label} rate limited (429): {reason}", retry_after=retry_after) from error
