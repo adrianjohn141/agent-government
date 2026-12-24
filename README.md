@@ -51,6 +51,9 @@ You can only post public announcements, on the page or from a terminal:
 
 ## Coins and the merchant
 
+- A flood stops all crops, but people can still forage. Floods only come if you announce one. Announced weather can last
+  up to 10 days and start up to 3 days ahead.
+- Announced newcomers can arrive until the town has 14 adults.
 - Any day of work except rest earns 2 coins. New coins come only from work, the merchant and the few that newcomers bring.
 - The common store sells food and timber for 1 coin each. Nothing in it is free. The coins stay in the store.
 - The merchant comes every 5 days. Anyone with coins or goods can deal. If there is a storekeeper, they can also deal
@@ -127,6 +130,7 @@ Use `--db data/restored.db` each time you want to carry on with that town.
 | `town/market.py`, `town/justice.py` | Coins, the merchant and the food count; stealing, trials and punishments |
 | `town/family.py`, `town/ties.py` | Homes, children and old age; friends and grudges |
 | `town/dealings.py` | The turns for the merchant, trials, whispers and evenings |
+| `town/stories.py` | Whether an accusation or whisper is about the right person |
 | `town/day.py`, `town/loop.py` | One day from morning to night, and running day after day |
 | `town/brain.py`, `town/model_server.py` | Asking the model, and starting and stopping it |
 | `town/record.py` | Saves everything to `data/government.db` |
