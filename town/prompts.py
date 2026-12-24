@@ -105,15 +105,18 @@ def clerk_public_role(town, day: int) -> str:
 def clerk_secret_role() -> str:
     kinds = "; ".join(f"{k} = {v}" for k, v in WEATHER.items())
     return ("You secretly decide the weather and who moves to a tiny town. You only act when a public announcement "
-            f"says or clearly suggests it. Weather kinds: {kinds}. Snow or cold means frost. Good weather means clear. "
+            f"says or clearly suggests it. Weather kinds: {kinds}. Snow or cold means frost. Good weather means clear. Flooding means flood. "
             f"New people can be a {', a '.join(JOB_ITEMS)}, or any. If the announcement is about something else, "
             "change nothing.")
 
 
 def secret_task(notice: str, town, earliest: str) -> tuple:
     task = (f'The announcement: "{notice}"\n\n'
-            f"changes_weather: yes only if it speaks of weather, a season or a sky event. weather: which kind. "
-            f"starts_in_days: 0 means {earliest}, 1 the day after, up to {MAX_WAIT}. lasts_days: 1 to {MAX_LENGTH}. "
+            f"changes_weather: yes only if it speaks of weather, a season or a sky event. "
+            "weather: flood if it mentions any flooding, otherwise the kind that fits best. "
+            f"starts_in_days: the days until it starts, up to {MAX_WAIT}. 0, meaning {earliest}, only if it is here now or gives "
+            f"no time; 'in two days' is {2 if earliest == 'today' else 1}. "
+            f"lasts_days: how long it goes on, 1 to {MAX_LENGTH}; 'for six days' is 6. "
             f"people_arriving: how many people it says will come to live here, 0 if none. The town has "
             f"{len(town.people)} people and room for {LARGEST_TOWN}. job: their job, or any. name: a name only if the "
             "announcement gives one, otherwise nobody. why: one short sentence.")

@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from town.world import (FOOD_NEEDED_PER_DAY, FULL_HEALTH, MAX_FIELDS, STORE, STORE_PRICE, WAGE, Law, Person, Town, add_items,
                         bury)
 
-FARM_WEATHER = {"clear": 0, "rain": 1, "storm": -4, "frost": -3, "drought": -3}
+FARM_WEATHER = {"clear": 0, "rain": 1, "storm": -4, "frost": -3, "drought": -3, "flood": -99}      # a flood leaves nothing to harvest
 STORM_HARM, FROST_HARM = 3, 2
 FIELD_COST, SHELTER_COST, SHELTER_COST_BUILDER = 3, 7, 4
 FOOD_THAT_KEEPS, STORE_FOOD_THAT_KEEPS = 20, 40

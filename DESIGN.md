@@ -21,7 +21,7 @@
 - **Announcements wait at night.** One posted after work ends is read the next morning, so everyone hears it.
 - **Memory is limited on purpose.** Recent diary pages are kept and older ones are folded into a short life story,
   so prompts still fit the model after hundreds of days.
-- **The town never dies out.** It is topped up to 3 people, and newcomers stop at 8. Children of the town have no such limit,
+- **The town never dies out.** It is topped up to 3 people, and newcomers stop at 14. Children of the town have no such limit,
   apart from a technical one of 20 people and children together, because more would not fit in the model's memory.
 - **Code knows the truth, the town does not.** Code records who stole and shows it only to you. The town has to judge by
   what people saw and said, so it can convict the innocent.

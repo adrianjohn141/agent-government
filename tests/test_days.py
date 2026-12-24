@@ -4,7 +4,7 @@ from dataclasses import replace
 from town.danger import find_dangers
 from town.people import starting_town, welcome_newcomers
 from town.weather import DAYS_PER_SEASON, WEATHER, day_luck, plan_weather, season_of, weather_for
-from town.work import REST, Work, live_day, possible_work, trade
+from town.work import REST, Work, live_day, makes, possible_work, trade
 from town.world import STORE, Law
 
 LUCKY = staticmethod(lambda: 1.0)
@@ -99,6 +99,17 @@ class Warnings(unittest.TestCase):
     def test_healthy_people_get_no_warning(self):
         self.assertEqual(find_dangers(starting_town(), "clear"), [])
 
+    def test_nothing_grows_in_a_flood_but_people_can_still_forage(self):
+        town = replace(starting_town(), fields=3)
+        self.assertEqual([makes(p, "farm", town, "flood") for p in town.people], [0, 0, 0])
+        self.assertEqual(makes(town.person("Wren"), "forage", town, "flood"), 2)
+        self.assertNotIn("flood", {weather_for(starting_town(s), d) for s in range(5) for d in range(80)})    # only if announced
+
+    def test_an_announced_flood_can_last_six_days(self):
+        town = plan_weather(starting_town(), "flood", 2, 6)
+        self.assertEqual([weather_for(town, d) for d in range(2, 8)], ["flood"] * 6)
+        self.assertNotEqual(weather_for(replace(town, weather="flood", day=8), 8), "flood")
+
     def test_a_secret_storm_tomorrow_does_not_leak_into_todays_warning(self):
         weak = town_with(health=3)
         self.assertEqual(find_dangers(weak, "clear"), find_dangers(plan_weather(weak, "storm", 1, 3), "clear"))
@@ -119,7 +130,7 @@ class Weather(unittest.TestCase):
 
     def test_a_replayed_day_has_the_same_weather(self):
         self.assertEqual(*[[weather_for(starting_town(), d) for d in range(60)] for _ in range(2)])
-        self.assertEqual({weather_for(starting_town(), d) for d in range(4 * DAYS_PER_SEASON)}, set(WEATHER))
+        self.assertEqual({weather_for(starting_town(), d) for d in range(4 * DAYS_PER_SEASON)}, set(WEATHER) - {"flood"})
 
 
 class Sharing(unittest.TestCase):

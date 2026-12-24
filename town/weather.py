@@ -10,6 +10,7 @@ WEATHER = {
     "storm": "a violent storm; anyone without a shelter gets hurt",
     "frost": "a hard frost; anyone who cannot burn 1 timber gets hurt, and crops barely grow",
     "drought": "a dry, scorching drought; crops barely grow",
+    "flood": "a flood; the fields are under water and no crops grow at all",     # never by chance, only if the clerk calls it
 }
 ODDS = {
     "spring": {"clear": 5, "rain": 4, "storm": 1},
@@ -18,7 +19,7 @@ ODDS = {
     "winter": {"clear": 4, "rain": 1, "storm": 1, "frost": 4},
 }
 CHANCE_IT_STAYS = 0.35
-MAX_WAIT, MAX_LENGTH = 3, 5
+MAX_WAIT, MAX_LENGTH = 3, 10
 
 
 def season_of(day: int) -> str:
