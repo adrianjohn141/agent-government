@@ -55,7 +55,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in FILES:
             name, kind = FILES[url.path]
             return self._send(200, (PAGE / name).read_bytes(), kind)
-        read = {"/api/live": self._live, "/api/day": self._day, "/api/progress": self._progress}.get(url.path)
+        read = {"/api/live": self._live, "/api/day": self._day, "/api/progress": self._progress,
+                "/api/recap": self._recap}.get(url.path)
         if read is None:
             return self._refuse(404, "There is nothing here.")
         record = self.server.open_record()
@@ -66,7 +67,9 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(result) if result is not None else self._refuse(404, "That day has not happened.")
 
     def _live(self, record, _):
-        return {"status": self.server.loop.status, "paused": record.is_paused(), "last_day": record.last_day(),
+        return {"status": self.server.loop.status, "paused": record.is_paused(), "last_day": record.last_day(), "finished_day": record.finished_day(),
+                "file": record.path.name,
+                "backup": self.server.loop.backup,
                 "news_version": record.news_version(),
                 "waiting": record.waiting_notices()}
 
@@ -78,6 +81,9 @@ class Handler(BaseHTTPRequestHandler):
     def _progress(self, record, _):
         return {"history": record.history(), "highlights": record.highlights(), "headlines": record.headlines(),
                 "deaths": record.deaths()}
+
+    def _recap(self, record, query):
+        return record.recap(_number(query, "since") or 0)
 
     def do_POST(self):
         length = self.headers.get("Content-Length", "")

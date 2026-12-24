@@ -110,7 +110,7 @@ class Store(DayTests):
     def hungry(self, odo=2, **law):
         town = ruled(**law)
         for name, health in (("Tamsin", 9), ("Odo", odo), ("Wren", 9)):
-            town = town.with_person(replace(town.person(name), items={"food": 0}, health=health))
+            town = town.with_person(replace(town.person(name), items={"food": 0, "coins": 9}, health=health))
         return replace(town, store={"food": 2})
 
     def test_the_storekeepers_choice_eats_first(self):
@@ -142,7 +142,7 @@ class Store(DayTests):
     def test_others_may_burn_the_stores_last_timber(self):
         town = replace(starting_town(), store={"timber": 1})
         for name, timber in (("Tamsin", 5), ("Odo", 1), ("Wren", 0)):
-            town = town.with_person(replace(town.person(name), items={"food": 9, "timber": timber}, health=2))
+            town = town.with_person(replace(town.person(name), items={"food": 9, "timber": timber, "coins": 9}, health=2))
         self.assertEqual([(d.name, d.today) for d in find_dangers(town, "frost")], [("Wren", True)])
         self.assertIn("DANGER", possible_work(town.person("Odo"), town, "frost")["make tools"][1])
         self.assertEqual(find_dangers(replace(town, store={"timber": 9}), "frost"), [])
@@ -192,7 +192,7 @@ class Governing(DayTests):
     def test_a_gift_that_endangers_someone_brings_a_new_warning(self):
         town = ruled(posts={"storekeeper": ("Tamsin", "Keeper")})
         for name, food, health in (("Tamsin", 20, 9), ("Odo", 4, 9), ("Wren", 0, 2)):
-            town = town.with_person(replace(town.person(name), items={"food": food}, health=health))
+            town = town.with_person(replace(town.person(name), items={"food": food, "coins": 9}, health=health))
         model = FakeModel(trade_with=only("Odo", "Tamsin", "nobody"), give_item="food", give_amount=4, get_amount=0,
                           serve_1="Odo", work="gather herbs")
         after = self.live(replace(town, store={"food": 2}), model)
@@ -279,7 +279,7 @@ class Governing(DayTests):
         self.live(town, FakeModel(serve_1="Odo", work="rest"))
         self.assertEqual(self.events("serving"), [])
         for name in ("Tamsin", "Odo"):
-            town = town.with_person(replace(town.person(name), items={"food": 0}))
+            town = town.with_person(replace(town.person(name), items={"food": 0, "coins": 9}))
         self.live(replace(town, store={"food": 3}), FakeModel(serve_1="Odo", work="rest"))
         self.assertEqual(self.events("serving")[0]["data"], ["Odo"])
 

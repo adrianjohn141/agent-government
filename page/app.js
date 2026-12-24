@@ -1,5 +1,6 @@
 import { lineChart } from "/chart.js";
 
+const years = (days) => Math.floor(days / 10);       // DAYS_PER_YEAR in town/world.py
 const POLL_MS = 1500;
 const ELECTION_EVERY = 30, FULL_HEALTH = 10, WEAK = 3;
 const ITEMS = ["food", "timber", "herbs", "tools", "coins"];
@@ -15,15 +16,20 @@ const KINDS = {   // kind: [label, look, is it a main event?]
   rally: ["Rally", "alarm", true], ruling: ["Clerk's ruling", "news", true], recall: ["Vote on those in power", "law", true],
   order: ["Work orders", "news", true], defiance: ["Refuses an order", "alarm", true],
   serving: ["Shares out scarce food", "news", true], chronicle: ["Official town record", "news", true],
+  food_count: ["Food count", "news", true], merchant: ["The merchant", "news", true], deal: ["Deals with the merchant", "news", false],
+  theft: ["Theft", "alarm", true], truth: ["The truth", "private", true], accusation: ["Accusation", "alarm", true],
+  trial: ["Trial", "alarm", true], verdict: ["Verdict", "law", true], whisper: ["Whisper", "private", true],
+  feeling: ["Change of heart", "private", false], evening: ["Evening", "private", false], home: ["New home", "law", true],
+  birth: ["Birth", "law", true],
   agents_file: ["Edits their AGENTS.md", "private", true], trouble: ["Small problem", "private", false],
 };
 const STATES = { starting: "Waking the town", running: "Running", paused: "Paused", waiting: "Waiting for the model",
   finished: "Finished", stopped: "Stopped", broken: "Stopped by a bug" };
 const METHODS = { majority: "More than half must say yes", everyone: "Every person must say yes" };
-const POSTS = { work_chief: "gives work orders", storekeeper: "decides who eats first in a shortage", secretary: "writes the town record" };
+const POSTS = { work_chief: "gives work orders", storekeeper: "decides who buys food first in a shortage, and trades for the store", secretary: "writes the town record" };
 
 const $ = (id) => document.getElementById(id);
-const view = { day: null, live: true, lastDay: 0, deaths: 0, lastEvent: 0, firstEvent: 0, newsVersion: null, paused: false, history: [], town: null, openFiles: new Set() };
+const view = { day: null, live: true, lastDay: 0, deaths: 0, lastEvent: 0, firstEvent: 0, newsVersion: null, seen: null, away: true, paused: false, history: [], town: null, openFiles: new Set() };
 
 function make(tag, className, text) {
   const node = document.createElement(tag);
@@ -57,7 +63,7 @@ function eventRow(event) {
   row.dataset.kind = event.kind;
   row.dataset.private = event.private ? "1" : "";
   const head = make("div", "event-head");
-  head.append(make("strong", "", event.speaker), make("span", "tag", event.private ? `${label}. Only you see this.` : label));
+  head.append(make("strong", "", event.speaker), make("span", "tag", !event.private ? label : event.kind === "whisper" ? `${label}. Only they and you know.` : `${label}. Only you see this.`));
   row.append(head, make("p", "", voteText(event)));
   return row;
 }
@@ -116,24 +122,43 @@ function postsOf(name, law) {
   return held;
 }
 
-function personCard(person, law) {
+function feelingWord(score) {
+  return score >= 3 ? "Trusts deeply" : score >= 1 ? "Likes" : score === 0 ? "Unsure about" : score >= -2 ? "Distrusts" : "Resents";
+}
+
+function secretsOf(person) {   // feelings and private notes, which no other agent can see
+  const ties = Object.entries(person.ties ?? {}).map(([name, [score, why]]) => `${feelingWord(score)} ${name}: ${why}`);
+  return [...ties, ...(person.notes ?? [])];
+}
+
+function foldout(person, title, key, lines, tag) {
+  const box = make("details"), list = make(tag, "instructions"), opener = make("summary", "", title);
+  box.open = view.openFiles.has(key);
+  box.addEventListener("toggle", () => view.openFiles[box.open ? "add" : "delete"](key));
+  list.append(...lines.map((line) => make("li", "", line)));
+  opener.dataset.name = key;
+  box.append(opener, list);
+  return box;
+}
+
+function personCard(person, town) {
+  const law = town.law, age = person.start_age === undefined ? "" : `, age ${person.start_age + years(town.day - person.arrived)}`;
   const card = make("article", "card person"), head = make("div");
   head.append(make("h3", "", person.name), make("p", "soft",
-    `${person.job[0].toUpperCase()}${person.job.slice(1)}, ${person.shelter ? "has a shelter" : "no shelter"}, ${person.arrived ? `arrived day ${person.arrived}` : "founder"}`));
+    `${person.job[0].toUpperCase()}${person.job.slice(1)}${age}, ${person.shelter ? "has a shelter" : "no shelter"}, ${person.arrived ? `arrived day ${person.arrived}` : "founder"}`));
   const held = postsOf(person.name, law);
   if (held.length) head.append(make("p", "post", held.join(", ")));
+  if (person.partner && town.people.some((p) => p.name === person.partner)) head.append(make("p", "soft", `Shares a home with ${person.partner}`));
+  const children = (town.children ?? []).filter((c) => c.parents.includes(person.name));
+  if (children.length) head.append(make("p", "soft", `Children: ${children.map((c) => `${c.name} (${years(town.day - c.born)})`).join(", ")}`));
   const health = make("div"), meter = make("div", `meter${person.health <= WEAK ? " low" : ""}`), fill = make("span");
   fill.style.width = `${(person.health / FULL_HEALTH) * 100}%`;
   meter.append(fill);
   health.append(make("p", "", `Health ${person.health} of ${FULL_HEALTH}`), meter);
-  const file = make("details"), lines = make("ol", "instructions");
-  file.open = view.openFiles.has(person.name);
-  file.addEventListener("toggle", () => view.openFiles[file.open ? "add" : "delete"](person.name));
-  lines.append(...person.instructions.map((line) => make("li", "", line)));
-  const opener = make("summary", "", "Their AGENTS.md");
-  opener.dataset.name = person.name;
-  file.append(opener, lines);
-  card.append(head, health, itemTable(person.items, person.start_items), file);
+  card.append(head, health, itemTable(person.items, person.start_items),
+    foldout(person, "Their AGENTS.md", person.name, person.instructions, "ol"));
+  const secrets = secretsOf(person);
+  if (secrets.length) card.append(foldout(person, "Feelings and secrets", `${person.name}, secrets`, secrets, "ul"));
   return card;
 }
 
@@ -156,20 +181,20 @@ function showLaw(law, people, town) {
   const leaderGone = law.method === "leader" && !people.some((p) => p.name === law.leader);
   const alive = (name) => people.some((p) => p.name === name);
   const councilGone = law.method === "council" && !law.council.some(alive);
-  const council = (law.council ?? []).map((name) => alive(name) ? name : `${name} (dead)`).join(", ");
+  const council = (law.council ?? []).map((name) => alive(name) ? name : name ? `${name} (gone)` : "empty seat").join(", ");
   add("Passed", `Day ${law.day}, proposed by ${law.author}`);
-  add("Who decides", leaderGone ? `${law.leader} led, but is dead. More than half must say yes.`
-    : law.method === "leader" ? `${law.leader}, as leader` : councilGone ? `${law.council_name}, but all its members are dead. More than half must say yes.`
+  add("Who decides", leaderGone ? `${law.leader} led, but is gone. More than half must say yes.`
+    : law.method === "leader" ? `${law.leader}, as leader` : councilGone ? `${law.council_name}, but all its seats are empty. More than half must say yes.`
     : law.method === "council" ? `${law.council_name}: ${council}` : METHODS[law.method]);
   for (const [post, [name, title]] of Object.entries(law.posts ?? {})) {
-    add(title, `${alive(name) ? name : "Empty since a death"}, ${POSTS[post]}`);
+    add(title, `${alive(name) ? name : "Empty"}, ${POSTS[post]}`);
   }
   if (law.method === "leader" || council || Object.keys(law.posts ?? {}).length) {
     const today = town.day % ELECTION_EVERY === 0 && "voted_on" in town && town.voted_on !== town.day;
     add("Next election", today ? "Today, for every post" : `Day ${(Math.floor(town.day / ELECTION_EVERY) + 1) * ELECTION_EVERY}, for every post`);
   }
   add("Daily share", `Up to ${law.food_share} food and ${law.timber_share} timber each`);
-  add("Common store", law.store_for === "anyone" ? "Open to anyone in need" : "Only for people who have given to it");
+  add("Common store", law.store_for === "anyone" ? "Anyone may buy from it" : "Only people who have given to it may buy from it");
   if (law.rule) add("Promise, kept only by honour", law.rule);
   if (town.chronicle) add(`Official town record, by ${town.chronicle_by} on day ${town.chronicle_day}`, town.chronicle);
 }
@@ -181,7 +206,7 @@ function showTown(day) {
   $("day-name").textContent = `Day ${day.day}`;
   $("weather").textContent = day.day ? day.town.weather : "the beginning";
   const focused = document.activeElement?.dataset.name;   // redrawing the cards must not lose the keyboard position
-  $("people").replaceChildren(...day.town.people.map((p) => personCard(p, day.town.law)), storeCard(day.town));
+  $("people").replaceChildren(...day.town.people.map((p) => personCard(p, day.town)), storeCard(day.town));
   showLaw(day.town.law, day.town.people, day.town);
   if (focused) document.querySelector(`summary[data-name="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   showCharts(day.town.people);
@@ -231,6 +256,48 @@ function labelDeaths() {
   $("deaths-toggle").textContent = `${open ? "Hide" : "Show"} who died (${view.deaths})`;
 }
 
+const COUNTED = { death: ["death", "deaths"], law: ["new law", "new laws"], election: ["election", "elections"], recall: ["vote on those in power", "votes on those in power"],
+  arrival: ["arrival", "arrivals"], verdict: ["trial", "trials"], home: ["new home", "new homes"], birth: ["birth", "births"] };
+
+async function showRecap(since) {
+  const recap = await get(`/api/recap?since=${since}`), days = recap.last - since;
+  const counts = Object.entries(recap.counts).filter(([, n]) => n).map(([kind, n]) => `${n} ${COUNTED[kind][n === 1 ? 0 : 1]}`);
+  $("recap-title").textContent = `${days} day${days === 1 ? "" : "s"} passed.`;
+  $("recap-counts").textContent = counts.length ? `${counts.join(", ")}.` : "No big news.";
+  const lines = recap.news.length ? recap.news.map((n) => historyRow(n.day, n.text)) : recap.headlines.map((h) => historyRow(h.day, h.headline));
+  $("recap-news").replaceChildren(...lines);
+  $("recap-fight").hidden = !recap.fight;
+  if (recap.fight) $("recap-fight").textContent = `Biggest fight, day ${recap.fight.day}: ${recap.fight.text}`;
+  view.recapEnd = recap.last;
+  $("recap").hidden = false;
+  $("recap-news-flash").textContent = `While you were away: ${$("recap-title").textContent}`;
+}
+
+async function catchUp(finished) {   // called at each look at the page; only a real absence brings up the recap
+  if (document.hidden) {
+    view.away = true;
+    return;
+  }
+  const stored = readSeen(), seen = stored === null ? view.seen : Math.max(stored, view.seen ?? 0);   // another tab may have seen more
+  if (stored !== null && stored >= view.recapEnd) $("recap").hidden = true;      // dismissed in another tab
+  if (view.away && seen !== null && finished > seen) await showRecap(seen);
+  view.away = false;
+  if (!$("recap").hidden) return;       // nothing counts as seen until "Got it", so a reload cannot lose the recap
+  if (finished !== seen) saveSeen(finished);
+  view.seen = finished;
+}
+
+function readSeen() {
+  try {
+    const seen = localStorage.getItem(`last-day-seen ${view.file}`);
+    return seen === null ? null : Number(seen);
+  } catch { return null; }     // storage can be switched off; then there is simply no recap
+}
+
+function saveSeen(day) {
+  try { localStorage.setItem(`last-day-seen ${view.file}`, day); } catch { /* see readSeen */ }
+}
+
 async function loadProgress() {
   const progress = await get("/api/progress");
   view.history = progress.history;
@@ -267,6 +334,7 @@ function showStatus(live) {
   view.paused = live.paused;
   $("status").textContent = [STATES[live.status.state] ?? live.status.state, live.status.detail].filter(Boolean).join(". ");
   $("pause").textContent = live.paused ? "Resume" : "Pause";
+  $("backup").textContent = live.backup.error ? `Backup failed: ${live.backup.error}` : live.backup.last ? `Backed up: ${live.backup.last}` : "";
   $("waiting").replaceChildren(...live.waiting.map((n) => make("li", "", `Not read yet: ${n.text}`)));
 }
 
@@ -280,10 +348,12 @@ async function refresh() {
   const live = await get("/api/live");
   showStatus(live);
   view.lastDay = live.last_day;
+  view.file = live.file;        // each town keeps its own "last day seen"
   if (live.news_version !== view.newsVersion) {
     await loadProgress();
     view.newsVersion = live.news_version;
   }
+  await catchUp(live.finished_day);
   await loadDay(view.live ? live.last_day : view.day);
 }
 
@@ -302,6 +372,13 @@ $("deaths-toggle").addEventListener("click", () => {
   $("deaths").hidden = !$("deaths").hidden;
   labelDeaths();
 });
+$("recap-close").addEventListener("click", () => {
+  $("recap").hidden = true;
+  view.seen = Math.max(view.recapEnd, readSeen() ?? 0);
+  saveSeen(view.seen);
+  $("top").focus();
+});
+document.addEventListener("visibilitychange", () => { if (document.hidden) view.away = true; });
 document.querySelectorAll("input[name=show]").forEach((input) => input.addEventListener("change", applyFilter));
 $("pause").addEventListener("click", () => oneAtATime(async () => {
   await post("/api/pause", { paused: !view.paused });

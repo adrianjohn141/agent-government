@@ -1,6 +1,7 @@
 """Saves everything to one SQLite file. The town writes it, the page reads it."""
 import json
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -12,9 +13,13 @@ DB_PATH = Path(__file__).parent.parent / "data" / "government.db"
 MAX_NOTICE_LENGTH = 500
 NOTICES_AT_ONCE = 3          # the rest wait for the next turn, so a pile of them cannot swamp the town
 DEATHS_SHOWN = 3
+RECAP_LINES = 12
 LAST_DAYS = 5                # how far back the page explains a death
-BIG_NEWS = ("law", "election", "recall", "death", "arrival")
+BIG_NEWS = ("law", "election", "recall", "death", "arrival", "verdict", "home", "birth")
+FIGHTS = ("trial", "rally", "accusation", "defiance", "theft", "refusal")     # worst first, to pick the biggest one
+DATE = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
 SECRET_FIELDS = ("planned", "coming")
+BACKUPS_KEPT = 14
 TABLES = """
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK (id = 1), town TEXT);
@@ -34,7 +39,7 @@ def _now() -> str:
 
 def snapshot(town) -> dict:
     """The town as the page shows it: no diaries (they are events) and none of the clerk's plans."""
-    data = {k: v for k, v in town_to_dict(town).items() if k not in SECRET_FIELDS and k not in ("topics", "seed")}
+    data = {k: v for k, v in town_to_dict(town).items() if k not in SECRET_FIELDS and k not in ("topics", "seed", "evenings", "lineage")}
     people = [{k: v for k, v in person.items() if k not in ("diary", "story")} for person in data["people"]]
     today = sum(day == town.day for _, _, day, _ in town.dead)      # all of today's, which are not in the saved town yet
     return {**data, "people": people, "dead": data["dead"][-max(DEATHS_SHOWN, today):]}
@@ -42,6 +47,7 @@ def snapshot(town) -> dict:
 
 class Record:
     def __init__(self, path=DB_PATH):
+        self.path = Path(path)
         self.agents_folder = None if path == ":memory:" else Path(path).with_name(f"{Path(path).stem}-agents")
         self.db = sqlite3.connect(path, timeout=15)
         self.db.row_factory = sqlite3.Row
@@ -49,6 +55,24 @@ class Record:
 
     def close(self):
         self.db.close()
+
+    def back_up(self, today: str) -> Path | None:
+        """Copy the whole town once a day, and keep the last two weeks. `today` is like 2026-12-24."""
+        if self.agents_folder is None:      # a town that lives only in memory
+            return None
+        folder = self.path.parent / "backups"
+        copy = folder / f"{self.path.stem}-{today}.db"
+        if not copy.exists():
+            folder.mkdir(exist_ok=True)
+            for left_over in folder.glob(f"{self.path.stem}-{DATE}.unfinished*"):
+                left_over.unlink()
+            unfinished = copy.with_suffix(".unfinished")
+            with closing(sqlite3.connect(unfinished)) as target:
+                self.db.backup(target)
+            unfinished.replace(copy)        # so a half-made copy never looks like a good one
+            for old in sorted(folder.glob(f"{self.path.stem}-{DATE}.db"))[:-BACKUPS_KEPT]:
+                old.unlink()
+        return copy
 
     def _write(self, sql, values=()):
         with self.db:
@@ -133,6 +157,9 @@ class Record:
     def last_day(self) -> int:
         return self.db.execute("SELECT COALESCE(MAX(day), 0) FROM days").fetchone()[0]
 
+    def finished_day(self) -> int:
+        return self.db.execute("SELECT COALESCE(MAX(day), 0) FROM days WHERE done = 1").fetchone()[0]
+
     def events_of(self, day: int, after: int = 0) -> list:
         return [{**e, "data": json.loads(e["data"])} for e in
                 self._rows("SELECT * FROM events WHERE day = ? AND id > ? ORDER BY id", (day, after))]
@@ -142,13 +169,27 @@ class Record:
         return self.db.execute("SELECT COALESCE(MIN(id), 0) FROM events WHERE day = ?", (day,)).fetchone()[0]
 
     def highlights(self, limit: int = 40) -> list:
-        return self._rows("SELECT day, kind, speaker, text FROM events WHERE kind IN (?, ?, ?, ?, ?) ORDER BY id DESC LIMIT ?",
-                          (*BIG_NEWS, limit))
+        return self._rows("SELECT day, kind, speaker, text FROM events WHERE kind IN (SELECT value FROM json_each(?)) "
+                          "ORDER BY id DESC LIMIT ?", (json.dumps(BIG_NEWS), limit))
+
+    def recap(self, since: int) -> dict:
+        """What happened on the finished days after day `since`: the big news, the headlines and the worst fight."""
+        last = self.finished_day()
+        between = ("SELECT day, kind, text FROM events WHERE day > ? AND day <= ? "
+                   "AND kind IN (SELECT value FROM json_each(?)) ORDER BY id")
+        news = self._rows(between, (since, last, json.dumps(BIG_NEWS)))
+        fights = self._rows(between, (since, last, json.dumps(FIGHTS)))[::-1]       # the latest of equals wins
+        headlines = self._rows("SELECT day, headline FROM days WHERE done = 1 AND day > ? AND day <= ? ORDER BY day DESC LIMIT 10",
+                               (since, last))
+        return {"since": since, "last": last, "counts": {kind: sum(n["kind"] == kind for n in news) for kind in BIG_NEWS},
+                "news": news[-RECAP_LINES:], "headlines": headlines,
+                "fight": min(fights, key=lambda f: FIGHTS.index(f["kind"]), default=None)}
 
     def news_version(self) -> str:
         """Changes whenever the charts, headlines or big news on the page are out of date."""
         done = self.db.execute("SELECT MAX(day) FROM days WHERE done = 1").fetchone()[0]
-        newest = self.db.execute("SELECT MAX(id) FROM events WHERE kind IN (?, ?, ?, ?, ?)", BIG_NEWS).fetchone()[0]
+        newest = self.db.execute("SELECT MAX(id) FROM events WHERE kind IN (SELECT value FROM json_each(?))",
+                                 (json.dumps(BIG_NEWS),)).fetchone()[0]
         return f"{done}-{newest}"
 
     def headlines(self, limit: int = 30) -> list:
@@ -177,7 +218,7 @@ class Record:
 
     def history(self, points: int = 300) -> list:
         """Item and health totals for up to `points` complete days, evenly spread, always with the latest."""
-        last = self.db.execute("SELECT COALESCE(MAX(day), 0) FROM days WHERE done = 1").fetchone()[0]
+        last = self.finished_day()
         step = last // points + 1
         rows = self._rows("SELECT day, town FROM days WHERE done = 1 AND (day % ? = 0 OR day = ?) ORDER BY day", (step, last))
         result = []

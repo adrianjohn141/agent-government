@@ -4,12 +4,19 @@ Everything here is frozen data. Changes return a new copy, so a day can be throw
 """
 from collections import Counter
 from dataclasses import asdict, dataclass, field, fields, replace
+from random import Random
 
 ITEMS = ("food", "timber", "herbs", "tools", "coins")
 FULL_HEALTH = 10
 FOOD_NEEDED_PER_DAY = 2
 MAX_SHARE = 3
 MAX_FIELDS = 3
+SMALLEST_TOWN = 3
+MOST_PEOPLE = 20             # a limit of the model, not of the town: more would not fit in one prompt
+WAGE, STORE_PRICE = 2, 1     # coins for a day of work, and for one food or timber from the common store
+ARRIVE_AGED = (20, 45)
+DAYS_PER_YEAR = 10          # of life: people grow a year older every 10 days (page/app.js has it too)
+ADULT = 18                  # in years of life
 STORE = "Common store"
 METHODS = {
     "majority": "more than half must say yes",
@@ -21,12 +28,12 @@ COUNCIL_SIZE = (2, 5)
 ELECTION_EVERY = 30         # days 30, 60, 90... fixed, so nobody in power can put one off
 POSTS = {
     "work_chief": "may order up to 3 people a day to do a certain job; they may refuse, but everyone hears of it",
-    "storekeeper": "decide who is fed first when the common store is short",
+    "storekeeper": "decide who may buy food first when the common store is short, and trade for it with the merchant",
     "secretary": "write the official town record that everyone reads",
 }
 STORE_RULES = {
-    "anyone": "anyone in need may use the common store",
-    "givers": "only people who have given to the common store may use it",
+    "anyone": "anyone may buy from the common store",
+    "givers": "only people who have given to the common store may buy from it",
 }
 
 
@@ -43,6 +50,25 @@ class Person:
     arrived: int = 0
     diary: tuple = ()
     story: str = ""
+    start_age: int = 25      # how old they were on the day they arrived
+    partner: str = ""        # who they share a home with
+    ties: dict = field(default_factory=dict)     # {name: (feeling from -5 to 5, why)}
+    notes: tuple = ()        # whispers and other things only this person knows
+    thefts: int = 0          # the truth, for the page. No agent is told
+
+    def age(self, day: int) -> int:
+        return self.start_age + (day - self.arrived) // DAYS_PER_YEAR
+
+
+@dataclass(frozen=True)
+class Child:
+    name: str
+    born: int
+    parents: tuple
+    job: str                 # what they will do when they grow up
+
+    def age(self, day: int) -> int:
+        return (day - self.born) // DAYS_PER_YEAR
 
 
 @dataclass(frozen=True)
@@ -101,6 +127,13 @@ class Town:
     chronicle_by: str = ""
     chronicle_day: int = 0
     kept_on: int = 0         # the last day the town voted to keep the people in power
+    food_made: int | None = None     # by yesterday's work, if known
+    children: tuple = ()
+    lineage: dict = field(default_factory=dict)      # {name: their parents}, kept for ever
+    evenings: dict = field(default_factory=dict)     # {"A|B": evenings they chose each other}
+    gone: tuple = ()         # ((name, day), ...) banished
+    tried: dict = field(default_factory=dict)        # {name: day of their last trial}
+    last_theft: int | None = None    # the day something last went missing
     voted_on: int = 0        # the last election day that is over
     seed: int = 1
 
@@ -109,6 +142,9 @@ class Town:
 
     def person(self, name):
         return next((p for p in self.people if p.name == name), None)
+
+    def without(self, name: str) -> "Town":
+        return replace(self, people=tuple(p for p in self.people if p.name != name))
 
     def with_person(self, changed):
         return replace(self, people=tuple(changed if p.name == changed.name else p for p in self.people))
@@ -119,6 +155,32 @@ def add_items(items: dict, extra: dict) -> dict:
     if min(total.values(), default=0) < 0:
         raise ValueError(f"nobody can own less than nothing: {total}")
     return total
+
+
+def listing(items: dict) -> str:
+    return ", ".join(f"{n} {item}" for item, n in items.items() if n) or "nothing"
+
+
+def heir(town: Town, person: Person) -> str:
+    """Who gets a dead person's things: whoever shares their home, then their grown children, then everyone."""
+    family = [person.partner, *(p.name for p in town.people if person.name in town.lineage.get(p.name, ()))]
+    return next((name for name in family if name != person.name and name in town.names()), STORE)
+
+
+def bury(town: Town, person: Person, cause: str) -> Town:
+    person = town.person(person.name) or person      # as they are now: they may just have inherited from someone else
+    town = replace(town, people=tuple(p for p in town.people if p.name != person.name),
+                   dead=(*town.dead, (person.name, person.job, town.day, cause)))
+    to = heir(town, person)
+    if to == STORE:
+        return replace(town, store=add_items(town.store, person.items))
+    other = town.person(to)
+    return town.with_person(replace(other, items=add_items(other.items, person.items)))
+
+
+def age_on_arrival(seed: int, name: str) -> int:
+    """Spread out, and always the same for the same person, so an old town file loads the same way every time."""
+    return Random(f"{seed}-{name}-age").randint(*ARRIVE_AGED)
 
 
 def tidy(text) -> str:
@@ -182,17 +244,27 @@ def town_to_dict(town: Town) -> dict:
     return asdict(town)
 
 
+def _age_for_old_file(data: dict, person: dict) -> int:
+    """Files from before people aged: everyone is a young adult on the day the file is first opened, not suddenly old."""
+    return age_on_arrival(data.get("seed", 1), person["name"]) - (data.get("day", 0) - person.get("arrived", 0)) // DAYS_PER_YEAR
+
+
 def _known(cls, data: dict) -> dict:
     names = {f.name for f in fields(cls)}
     return {k: v for k, v in data.items() if k in names}
 
 
 def town_from_dict(data: dict) -> Town:
-    people = tuple(Person(**{**_known(Person, p), "diary": tuple(p.get("diary", ())),
-                       "instructions": tuple(p["instructions"])}) for p in data["people"])
+    people = tuple(Person(**{"start_age": _age_for_old_file(data, p), **_known(Person, p),
+                       "diary": tuple(p.get("diary", ())),
+                       "instructions": tuple(p["instructions"]), "notes": tuple(p.get("notes", ())),
+                       "ties": {name: tuple(tie) for name, tie in p.get("ties", {}).items()}}) for p in data["people"])
+    children = tuple(Child(**{**_known(Child, c), "parents": tuple(c["parents"])}) for c in data.get("children", ()))
+    lineage = {name: tuple(parents) for name, parents in data.get("lineage", {}).items()}
     pairs = {key: tuple(tuple(x) if isinstance(x, list) else x for x in data.get(key, ()))
-             for key in ("planned", "coming", "dead", "topics")}
+             for key in ("planned", "coming", "dead", "topics", "gone")}
     law = _known(Law, data["law"])
     law = Law(**{**law, "council": tuple(law.get("council", ())),
                  "posts": {post: tuple(held) for post, held in law.get("posts", {}).items()}})
-    return Town(**{**_known(Town, data), **pairs, "people": people, "law": law})
+    return Town(**{**_known(Town, data), **pairs, "people": people, "law": law, "children": children,
+                   "lineage": lineage})

@@ -1,7 +1,8 @@
 """What people can do in a day, and what the day then does to them."""
 from dataclasses import dataclass, replace
 
-from town.world import (FOOD_NEEDED_PER_DAY, FULL_HEALTH, MAX_FIELDS, STORE, Law, Person, Town, add_items)
+from town.world import (FOOD_NEEDED_PER_DAY, FULL_HEALTH, MAX_FIELDS, STORE, STORE_PRICE, WAGE, Law, Person, Town, add_items,
+                        bury)
 
 FARM_WEATHER = {"clear": 0, "rain": 1, "storm": -4, "frost": -3, "drought": -3}
 STORM_HARM, FROST_HARM = 3, 2
@@ -65,6 +66,7 @@ def makes(person: Person, kind: str, town: Town, weather: str) -> int:
     raise ValueError(f"no such work: {kind}")
 
 
+USES_TIMBER = ("make tools", "improve the fields", "shelter")
 PRODUCT = {"farm": "food", "forage": "food", "cut timber": "timber", "gather herbs": "herbs", "make tools": "tools"}
 
 
@@ -88,7 +90,7 @@ def possible_work(person: Person, town: Town, weather: str) -> dict:
         jobs += [(Work("heal", p.name), f"uses 1 herb, gives {p.name} {makes(person, 'heal', town, weather)} health")
                  for p in town.people if p.health < FULL_HEALTH]
     jobs.append((REST, "gives you 1 extra health"))
-    if weather == "frost" and town.store.get("timber", 0) < len(town.people):
+    if weather == "frost":
         uses = {"make tools": 1, "improve the fields": FIELD_COST, "shelter": shelter_cost(person)}
         jobs = [(work, gives + "; DANGER: leaves you no timber of your own to burn in tonight's frost"
                  if work.kind in uses and timber - uses[work.kind] < 1 else gives) for work, gives in jobs]
@@ -97,7 +99,7 @@ def possible_work(person: Person, town: Town, weather: str) -> dict:
 
 def _do_work(town: Town, works: dict, weather: str, luck) -> tuple:
     """Apply everyone's work. Returns the town, what each person did, and healing received."""
-    did, healing = {}, {}
+    did, healing, made = {}, {}, 0
     for name in town.names():
         person, work = town.person(name), works.get(name)
         if work is None:
@@ -127,17 +129,37 @@ def _do_work(town: Town, works: dict, weather: str, luck) -> tuple:
             healing = {**healing, work.target: healing.get(work.target, 0) + makes(person, "heal", town, weather)}
         elif work.kind == "rest":
             healing = {**healing, name: healing.get(name, 0) + 1}
+        made += change.get("food", 0)
+        if work.kind != "rest":
+            change = {**change, "coins": WAGE}
         person = town.person(name)
         town = town.with_person(replace(person, items=add_items(person.items, change)))
         did.setdefault(name, note or f"chose to {work.told(name)}")
-    return town, did, healing
+    return replace(town, food_made=made), did, healing
+
+
+def _mouths(town: Town, name: str) -> int:
+    return sum(name in child.parents for child in town.children)
+
+
+def _feed_children(town: Town) -> Town:
+    """Each child eats 1 food: from the parent who has most, or from the common store if there is no parent."""
+    for child in town.children:
+        parents = [p for p in town.people if p.name in child.parents]
+        if parents:
+            parent = max(parents, key=lambda p: p.items.get("food", 0))
+            if parent.items.get("food", 0):
+                town = town.with_person(replace(parent, items=add_items(parent.items, {"food": -1})))
+        elif town.store.get("food", 0):
+            town = replace(town, store=add_items(town.store, {"food": -1}))
+    return town
 
 
 def _collect(town: Town, law: Law) -> tuple:
     """Take the shares the law asks for, never touching today's meal or the last timber."""
     given = {}
     for person in town.people:
-        gift = {"food": min(law.food_share, max(0, person.items.get("food", 0) - FOOD_NEEDED_PER_DAY)),
+        gift = {"food": min(law.food_share, max(0, person.items.get("food", 0) - FOOD_NEEDED_PER_DAY - _mouths(town, person.name))),
                 "timber": min(law.timber_share, max(0, person.items.get("timber", 0) - 1))}
         if any(gift.values()):
             given[person.name] = gift
@@ -156,13 +178,24 @@ def store_queue(town: Town, weather: str, works: dict, luck) -> tuple:
     """Who will need the store tonight, looking ahead without changing anything. Returns ({name: food needed}, food there)."""
     town, _, _ = _do_work(town, works, weather, luck)
     town, _ = _collect(town, town.law)
-    needs = {p.name: FOOD_NEEDED_PER_DAY - p.items.get("food", 0) for p in _may_use_store(town)}
+    town = _feed_children(town)
+    needs = {p.name: min(FOOD_NEEDED_PER_DAY - p.items.get("food", 0), p.items.get("coins", 0) // STORE_PRICE)
+             for p in _may_use_store(town)}
     return {name: need for name, need in needs.items() if need > 0}, town.store.get("food", 0)
 
 
+def _buy(town: Town, name: str, item: str, wanted: int) -> tuple:
+    """Buy from the common store, as far as the store and this person's coins go. Returns (town, how many)."""
+    person = town.person(name)
+    amount = max(0, min(wanted, town.store.get(item, 0), person.items.get("coins", 0) // STORE_PRICE))
+    price = amount * STORE_PRICE
+    town = town.with_person(replace(person, items=add_items(person.items, {"coins": -price})))
+    return replace(town, store=add_items(town.store, {item: -amount, "coins": price})), amount
+
+
 def _use(town: Town, item: str, need: int, first: tuple = ()) -> tuple:
-    """Everyone uses their own, then anyone the storekeeper put `first` gets a full share from the store, in order.
-    After that the weakest are served, one piece at a time."""
+    """Everyone uses their own, then anyone the storekeeper put `first` buys a full share from the store, in order.
+    After that the weakest buy first, one piece at a time. What is bought is used at once."""
     used = {}
     for person in town.people:
         used[person.name] = min(need, person.items.get(item, 0))
@@ -170,14 +203,13 @@ def _use(town: Town, item: str, need: int, first: tuple = ()) -> tuple:
     allowed = sorted(_may_use_store(town), key=lambda p: p.health)
     for name in first:
         if any(p.name == name for p in allowed):
-            portion = min(need - used[name], town.store.get(item, 0))
-            used[name] += portion
-            town = replace(town, store=add_items(town.store, {item: -portion}))
+            town, bought = _buy(town, name, item, need - used[name])
+            used[name] += bought
     for _ in range(need):
         for person in allowed:
-            if used[person.name] < need and town.store.get(item, 0):
-                used[person.name] += 1
-                town = replace(town, store=add_items(town.store, {item: -1}))
+            if used[person.name] < need:
+                town, bought = _buy(town, person.name, item, 1)
+                used[person.name] += bought
     return town, used
 
 
@@ -194,11 +226,12 @@ def live_day(town: Town, weather: str, works: dict, luck, first: tuple = ()) -> 
     start = {p.name: p.health for p in town.people}
     town, did, healing = _do_work(town, works, weather, luck)
     town, given = _collect(town, town.law)
+    town = _feed_children(town)
     town, ate = _use(town, "food", FOOD_NEEDED_PER_DAY, first)
     burned = {}
     if weather == "frost":
         town, burned = _use(town, "timber", 1)
-    reports, alive = [], []
+    reports, living, died = [], [], []
     for person in town.people:
         name = person.name
         hunger = FOOD_NEEDED_PER_DAY - ate[name]
@@ -210,12 +243,15 @@ def live_day(town: Town, weather: str, works: dict, luck, first: tuple = ()) -> 
         note = did[name] + (", and the storm broke their shelter" if lost else "")
         reports.append(DayReport(name, note, ate[name], hunger, harm, health, health - start[name], health == 0))
         if health:
-            alive.append(replace(person, health=health, shelter=person.shelter and not lost))
+            living.append(replace(person, health=health, shelter=person.shelter and not lost))
         else:
-            town = replace(town, store=add_items(town.store, person.items))
             cause = "hunger and the weather" if hunger and harm else "hunger" if hunger else f"the {weather}" if harm else "weakness"
-            town = replace(town, dead=(*town.dead, (name, person.job, town.day, cause)))
-    return _spoil(replace(town, people=tuple(alive))), reports, given
+            living.append(person)
+            died.append((person, cause))
+    town = replace(town, people=tuple(living))
+    for person, cause in died:
+        town = bury(town, person, cause)
+    return _spoil(town), reports, given
 
 
 def trade(town: Town, giver: str, taker: str, give: dict, get: dict) -> Town:

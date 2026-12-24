@@ -1,6 +1,8 @@
 """Keeps the days coming until it is told to stop. Waits politely if paused or if the model goes away."""
+import sqlite3
 import threading
 import traceback
+from datetime import date
 
 from town.brain import ModelAsleep, ask as ask_model
 from town.day import Day
@@ -21,6 +23,7 @@ class TownLoop(threading.Thread):
         self.stopping = threading.Event()
         self.status = {"state": "starting", "detail": ""}
         self.record = None
+        self.backup = {"last": None, "error": ""}
 
     def _set(self, state, detail=""):
         self.status = {"state": state, "detail": detail}
@@ -44,13 +47,24 @@ class TownLoop(threading.Thread):
                 self.wake_model()
                 self._rest(RETRY_SECONDS)
 
+    def _back_up(self):
+        """A backup that fails must be seen on the page, but must not stop the town."""
+        try:
+            copy = self.record.back_up(date.today().isoformat())
+            self.backup = {"last": copy and copy.name, "error": ""}
+        except (OSError, sqlite3.Error) as error:
+            print(f"Could not back up the town: {error}", flush=True)
+            self.backup = {**self.backup, "error": str(error)}
+
     def run(self):
         self.record = self.open_record()
         try:
             town = self.record.load_town(starting_town)
+            self._back_up()
             while self.last_day is None or town.day < self.last_day:
                 town = Day(town, self.record, self._ask).live()
                 print(f"Day {town.day} done. {len(town.people)} people, law: {town.law.title}", flush=True)
+                self._back_up()
             self._set("finished", f"Reached day {town.day}.")
         except Stopped:
             self._set("stopped")

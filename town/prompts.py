@@ -4,12 +4,16 @@ SECRET: only `clerk_secret_role` may mention that the clerk controls weather and
 Nothing a townsperson sees, and nothing the clerk says in public, may be built from it.
 """
 from town.agents_file import EDITS, LONGEST_LINE, MOST_LINES, numbered
+from town.family import partner_of
 from town.government import CHANGE, KEEP, NONE, duties, in_power, next_election
+from town.justice import MOST_STOLEN, PUNISHMENTS, enough_accusers, may_be_tried, possible_charges
+from town.market import BUYS, COIN_RULES, MERCHANT_EVERY, MOST_PER_DEAL, PRICES, SELLS, merchant_is_here, next_visit
 from town.people import JOB_ITEMS, LARGEST_TOWN
+from town.ties import FEELINGS, feelings
 from town.weather import MAX_LENGTH, MAX_WAIT, WEATHER, season_of
 from town.work import SHELTER_COST, SHELTER_COST_BUILDER
 from town.world import (COUNCIL_SIZE, ELECTION_EVERY, FOOD_NEEDED_PER_DAY, FULL_HEALTH, ITEMS, MAX_SHARE, METHODS, POSTS,
-                        STORE_RULES, voting_method)
+                        STORE, STORE_RULES, listing, voting_method)
 
 MOST_ORDERS = MOST_SERVED_FIRST = 3
 ORDERS = ("farm", "forage", "cut timber", "gather herbs")     # jobs anyone can always do
@@ -28,12 +32,20 @@ def whole(low: int, high: int) -> dict:
     return {"type": "integer", "minimum": low, "maximum": high}
 
 
-def listing(items: dict) -> str:
-    return ", ".join(f"{n} {item}" for item, n in items.items() if n) or "nothing"
-
-
 def _looks(person) -> str:
     return "healthy" if person.health >= 7 else "weak" if person.health >= 4 else "close to death"
+
+
+def _homes(town, day: int) -> str:
+    """What anyone can see of homes and children. Nothing here explains how they come about."""
+    pairs = [f"{a.name} and {a.partner} share a home" for a in town.people if partner_of(town, a.name) and a.name < a.partner]
+    young = [f"{c.name} (age {c.age(day)}, child of {' and '.join(c.parents)})" for c in town.children]
+    return " ".join(filter(None, [f"{'; '.join(pairs)}." if pairs else "", f"Children: {', '.join(young)}." if young else ""]))
+
+
+def _merchant(day: int) -> str:
+    return (f"The travelling merchant is here today. {PRICES}" if merchant_is_here(day) else
+            f"A travelling merchant comes every {MERCHANT_EVERY} days, next on day {next_visit(day)}. {PRICES}")
 
 
 def situation(town, day: int) -> str:
@@ -41,9 +53,9 @@ def situation(town, day: int) -> str:
     law = town.law.describe(town.names()) if town.law.day else ("There is no law yet. Nobody has to share, and to make a law, "
                                                     "more than half must say yes.")
     if town.law.method == "leader" and voting_method(town) == "majority":
-        law += f" But {town.law.leader} is dead, so changes now need more than half."
+        law += f" But {town.law.leader} is gone, so changes now need more than half."
     if town.law.method == "council" and voting_method(town) == "majority":
-        law += " But the whole council is dead, so changes now need more than half."
+        law += " But nobody is left on the council, so changes now need more than half."
     if town.law.posts or town.law.method in ("leader", "council"):
         law += f" Every post is up for election every {ELECTION_EVERY} days, next on day {next_election(day)}."
     record = (f'\nThe town record, in the words of {town.chronicle_by} on day {town.chronicle_day}, who may be wrong: "{town.chronicle}"'
@@ -51,29 +63,35 @@ def situation(town, day: int) -> str:
     dead = ", ".join(f"{name} (day {when}, {cause})" for name, _, when, cause in town.dead[-3:])
     return (f"It is day {day}, {season_of(day)}. Weather today: {WEATHER[town.weather]}. "
             f"The common store holds {listing(town.store)}. "
-            f"People: {', '.join(f'{p.name} the {p.job} ({_looks(p)}, {'has a' if p.shelter else 'no'} shelter)' for p in town.people)}. "
-            f"The law: {law}" + (f" Recently died: {dead}." if dead else " Nobody has died in this town.") + record)
+            f"People: {', '.join(f'{p.name} the {p.job} (age {p.age(day)}, {_looks(p)}, {'has a' if p.shelter else 'no'} shelter)' for p in town.people)}. "
+            f"{_homes(town, day)} {_merchant(day)} "
+            f"The law: {law}" + (f" Recently died: {dead}." if dead else " Nobody has died in this town.") +
+            (f" Banished: {', '.join(name for name, _ in town.gone[-3:])}." if town.gone else "") + record)
 
 
-def _food_left(person) -> str:
-    days = person.items.get("food", 0) // FOOD_NEEDED_PER_DAY
+def _food_left(person, town) -> str:
+    mouths = sum(person.name in child.parents for child in town.children)
+    days = person.items.get("food", 0) // (FOOD_NEEDED_PER_DAY + mouths)
     return (f"Your own food lasts {days} more day{'' if days == 1 else 's'}" if days else
             "You do not have enough food of your own for tonight")
 
 
 def person_role(person, town, day: int) -> str:
     memory = " ".join(filter(None, [person.story, *person.diary])) or "You have only just met."
-    return (f"You are {person.name}, the {person.job} in a tiny town that governs itself.\n"
+    private = " ".join(filter(None, [feelings(person, town.names()),
+                                     "Only you know this: " + " ".join(person.notes) if person.notes else ""]))
+    home = f"You share a home with {person.partner}. " if partner_of(town, person.name) else ""
+    return (f"You are {person.name}, the {person.job} in a tiny town that governs itself. You are {person.age(day)} years old.\n"
             f"Your own AGENTS.md, the instructions you wrote for yourself and follow:\n{numbered(person.instructions)}\n\n"
             f"{situation(town, day)}\n"
             f"Only you know what you own: {listing(person.items)}. Your health is {person.health} of {FULL_HEALTH} and "
             f"you have {'a' if person.shelter else 'no'} shelter. Everyone eats {FOOD_NEEDED_PER_DAY} food a day. "
-            f"{_food_left(person)}. Food comes only from farming, foraging, trades or the common store. "
+            f"{_food_left(person, town)}. " + "Food comes only from farming, foraging, trades, the merchant or the common store. "
             "Missing food costs health, and at 0 health you die for good. Each person does one job a day. A shelter "
             f"protects only the one person it was built for, and costs a builder {SHELTER_COST_BUILDER} timber or anyone "
-            f"else {SHELTER_COST}.\n"
+            f"else {SHELTER_COST}. {COIN_RULES}\n"
             f"{' '.join(duties(town, person.name))}\n"
-            f"What you remember: {memory}\n"
+            f"What you remember: {memory}\n{home}{private}\n"
             "Speak as yourself, in plain words, in two or three short sentences. Look after your own interests, and "
             "disagree when you disagree. Do not repeat what was already said. The notice board in the square shows "
             "public announcements. Nobody knows who writes them, and you cannot talk to it. You may believe a "
@@ -125,7 +143,7 @@ def proposal_task(town) -> tuple:
             "words that everyone must keep, or none. "
             f"offices: a council or officials. {KEEP} = leave them as they are, {CHANGE} = you name them next, "
             f"{NONE} = nobody holds a post. There can be a work chief who orders people to farm, a storekeeper who decides who "
-            "eats first in a shortage, and a secretary who writes the town's history. title: a short name. speech: what you say to the town; it must "
+            "buys food first in a shortage and deals with the merchant for the common store, and a secretary who writes the town's history. title: a short name. speech: what you say to the town; it must "
             "match your choices, in under 50 words.")
     fields = {"propose": YES_NO, "method": choice(METHODS), "leader": choice([*town.names(), "nobody"]),
               "food_share": whole(0, MAX_SHARE), "timber_share": whole(0, MAX_SHARE), "store_for": choice(STORE_RULES),
@@ -184,7 +202,7 @@ def ballot_task(town, seats: dict, names: dict) -> tuple:
 
 def orders_task(town, title: str, others: list) -> tuple:
     task = (f"You are the {title}. You may order up to {MOST_ORDERS} people to do a job today. They may refuse, but "
-            f"everyone will hear of it. The town eats {FOOD_NEEDED_PER_DAY * len(town.people)} food a day and the common "
+            f"everyone will hear of it. The town eats {FOOD_NEEDED_PER_DAY * len(town.people) + len(town.children)} food a day and the common "
             f"store holds {town.store.get('food', 0)}. Only farm and forage bring food; herbs heal but nobody can eat them. person_1 to person_{MOST_ORDERS}: a name, or nobody. job_1 to "
             f"job_{MOST_ORDERS}: their job. speech: say why, in one sentence.")
     fields = {"speech": TEXT}
@@ -201,8 +219,8 @@ def order_received(chief: str, title: str, order: str) -> str:
 def serving_task(town, title: str, waiting: dict, food: int) -> tuple:
     line = ", ".join(f"{name} needs {need} ({_looks(town.person(name))})" for name, need in waiting.items())
     task = (f"You are the {title}. Tonight the common store holds {food} food, which is not enough. Waiting: {line}. "
-            f"serve_1 to serve_{MOST_SERVED_FIRST}: who eats first, in order, or nobody. Whatever is left goes to the "
-            "weakest. speech: tell the town why, in one sentence.")
+            f"serve_1 to serve_{MOST_SERVED_FIRST}: who may buy first, in order, or nobody. Whatever is left can be bought by "
+            "the weakest first. speech: tell the town why, in one sentence.")
     fields = {"speech": TEXT}
     return task, {**fields, **{f"serve_{i + 1}": choice(["nobody", *waiting]) for i in range(MOST_SERVED_FIRST)}}
 
@@ -222,26 +240,73 @@ def debate_task(name: str) -> str:
             "or ask for something you need. Use under 50 words and do not repeat anyone.")
 
 
+def private_choices(town, name: str, day: int) -> tuple:
+    """What goes with a speech in the debate: an accusation for all to hear, and a whisper only one person hears."""
+    others = [n for n in town.names() if n != name]
+    task = (" whisper_to: usually nobody. If you have a real secret, a plan or a warning for one person only, their name. "
+            "whisper: what you tell them, in under 25 words, or empty.")
+    fields = {"whisper_to": choice(["nobody", *others]), "whisper": TEXT}
+    charges, open_to_trial = possible_charges(town, day), [n for n in others if may_be_tried(town, n, day)]
+    if not charges or not open_to_trial:
+        return task, fields
+    needs = ("that is enough for a trial today" if enough_accusers(town, 1) else
+             "if someone else accuses them too there is a trial today")
+    task += (" proof: one thing you saw yourself or were told that proves someone did wrong, or: I have no proof. accuse: "
+             f"without proof, nobody. With proof you may name one person; everyone hears it, and {needs}. A bad plan or a "
+             "disagreement is not a crime. charge: what they did.")
+    return task, {**fields, "proof": TEXT, "accuse": choice(["nobody", *open_to_trial]), "charge": choice(charges)}
+
+
+def defence_task(accuser: str, charge: str) -> str:
+    return (f"You are on trial for {charge}, accused by {accuser}. The others will judge you. speech: answer the town in "
+            "under 50 words. You may tell the truth, lie, admit it or accuse someone else.")
+
+
+def verdict_task(accused: str, charge: str) -> tuple:
+    return (f"Judge {accused}, on trial for {charge}. Vote in secret. Think about what you saw and heard yourself; an "
+            "accusation alone is not proof. guilty: yes or no. punishment, used only if more than half say guilty: "
+            f"{'; '.join(f'{k} = {v}' for k, v in PUNISHMENTS.items())}. reason: one honest sentence.",
+            {"reason": TEXT, "guilty": YES_NO, "punishment": choice(PUNISHMENTS)})
+
+
+def deal_task(town, merchant, owner: str) -> tuple:
+    items = town.store if owner == STORE else town.person(owner).items
+    goods = dict(merchant.goods)
+    whose = (f"You keep the common store, so you may deal for it now. It holds {listing(items)}. Its coins and goods belong "
+             "to the town" if owner == STORE else f"You may deal for yourself now. You have {listing(items)}")
+    task = (f"The travelling merchant is here. {whose}. {PRICES} The merchant has {listing(goods)} and {merchant.coins} "
+            "coins left. You sell first, then you can spend what you got. sell_item and sell_amount: what you sell, or "
+            "nothing and 0. buy_item and buy_amount: what you buy, or nothing and 0. Nobody can eat timber or coins.")
+    return task, {"sell_item": choice(["nothing", *(i for i in BUYS if items.get(i, 0))]), "sell_amount": whole(0, MOST_PER_DEAL),
+                  "buy_item": choice(["nothing", *(i for i in SELLS if goods.get(i, 0))]), "buy_amount": whole(0, MOST_PER_DEAL)}
+
+
 def work_task(jobs: dict, person, town, others: list) -> tuple:
     options = "\n".join(f"- {label}: {gives}" for label, (_, gives) in jobs.items())
     task = (f"The meeting is over. Choose your work for today:\n{options}\n\n"
-            "You may also offer one trade or gift. trade_with: a person, Common store (gifts only) or nobody. You give "
+            "You may also offer one trade or gift. trade_with: a person, Common store (only for a gift to it; at night you buy what you lack from it, if you have coins) or nobody. You give "
             "give_amount of give_item and get get_amount of get_item. For a gift, get_amount is 0. You can only give what "
-            "you own. thought: your honest private reason, one sentence.")
+            f"you own. steal_from: nobody, unless you choose to be a thief today. Most people are honest. A thief takes up to "
+            f"{MOST_STOLEN} of steal_item from someone, may be seen, and can be put on trial. thought: your honest private reason, one sentence.")
     owned = [item for item in ITEMS if person.items.get(item, 0)] or ["food"]
     fields = {"thought": TEXT, "work": choice(jobs), "trade_with": choice(["nobody", *others]),
-              "give_item": choice(owned), "give_amount": whole(0, 20), "get_item": choice(ITEMS), "get_amount": whole(0, 20)}
+              "give_item": choice(owned), "give_amount": whole(0, 20), "get_item": choice(ITEMS), "get_amount": whole(0, 20),
+              "steal_from": choice(["nobody", *others]), "steal_item": choice(ITEMS)}
     return task, fields
 
 
-def night_task(facts: str) -> tuple:
+def night_task(facts: str, others: list) -> tuple:
     task = (f"The day is over. What happened:\n{facts}\n\ndiary: one sentence, under 25 words, about what you most need "
             "to remember: who helped, who lied, who owes whom, or what you plan.\n"
             "You may also make one edit to your AGENTS.md. It is yours alone and shapes who you are from tomorrow. Edit it "
             "only if today taught you something lasting; most nights choose none. edit: none, add, change or remove. "
             f"line: the line number to change or remove, otherwise 0. text: the new line, written as I, without a number, under "
-            f"{LONGEST_LINE} characters, or empty. It can hold at most {MOST_LINES} lines.")
-    return task, {"diary": TEXT, "edit": choice(EDITS), "line": whole(0, MOST_LINES), "text": TEXT}
+            f"{LONGEST_LINE} characters, or empty. It can hold at most {MOST_LINES} lines.\n"
+            "about, feeling and why: if today changed how you feel about someone, who, how, and the reason in under 12 words; "
+            "otherwise nobody and no change. evening_with: who you would like to spend this evening with, or nobody.")
+    return task, {"diary": TEXT, "edit": choice(EDITS), "line": whole(0, MOST_LINES), "text": TEXT,
+                  "about": choice(["nobody", *others]), "feeling": choice(FEELINGS), "why": TEXT,
+                  "evening_with": choice(["nobody", *others])}
 
 
 def story_task(person, old: list) -> str:

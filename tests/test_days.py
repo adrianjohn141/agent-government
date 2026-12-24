@@ -129,7 +129,7 @@ class Sharing(unittest.TestCase):
         self.assertEqual(given["Odo"], {"food": 1, "timber": 0})
 
     def test_a_givers_only_store_turns_others_away(self):
-        hungry = replace(town_with(items={"food": 0}), store={"food": 9}, law=Law("x", "x", store_for="givers"))
+        hungry = replace(town_with(items={"food": 0, "coins": 9}), store={"food": 9}, law=Law("x", "x", store_for="givers"))
         self.assertEqual(live_day(hungry, "clear", {}, LUCKY)[0].person("Odo").health, 8)
         giver = hungry.with_person(replace(hungry.person("Odo"), given=1))
         self.assertEqual(live_day(giver, "clear", {}, LUCKY)[0].person("Odo").health, 10)

@@ -8,7 +8,9 @@
 - **Votes, thoughts and diaries are private** between agents. You can read them.
 - **Warnings are a promise.** Each morning code works out who could die if they do nothing for two days. It uses
   today's weather only, so it cannot give away a storm the clerk is planning. It checks again after a new
-  law, an election and every trade. A storekeeper may serve anyone last, so each person is judged as if they were.
+  law, an election, a trade, a theft, a trial and every deal with the merchant. Each person is judged as if everyone
+  else had plenty of coins to buy the store empty. Someone with no coins is warned even beside a full store.
+  If a late theft takes the timber they need, the warning may come after they have already chosen their work. A storekeeper may serve anyone last, so each person is judged as if they were.
 - **Elections are on fixed days.** Every 30 days, so nobody in power can put one off. If a holder dies, the post stays
   empty until the next election or a new law. With a dead leader or council, the whole town decides.
 - **The clerk cannot remove anyone.** It can only call a vote. Losing power leaves the rest of the law as it was.
@@ -19,7 +21,18 @@
 - **Announcements wait at night.** One posted after work ends is read the next morning, so everyone hears it.
 - **Memory is limited on purpose.** Recent diary pages are kept and older ones are folded into a short life story,
   so prompts still fit the model after hundreds of days.
-- **The town never dies out.** It is topped up to 3 people and holds at most 8.
+- **The town never dies out.** It is topped up to 3 people, and newcomers stop at 8. Children of the town have no such limit,
+  apart from a technical one of 20 people and children together, because more would not fit in the model's memory.
+- **Code knows the truth, the town does not.** Code records who stole and shows it only to you. The town has to judge by
+  what people saw and said, so it can convict the innocent.
+- **Families are found out, not explained.** The agents are asked only who they want to spend the evening with. No prompt
+  explains homes, children or ageing. Everyone in town is an adult, so only adults can share a home. Children are not
+  agents until they are 18.
+- **Coins come from work.** Paying for each day of work means anyone who works can afford to eat, as long as there is food to
+  buy. The merchant buys for less than they sell, so nobody can get rich by trading in circles.
+- **A prompt always fits.** The day's talk is cut to the room that is left after what a person knows and is asked.
+- **Backups are whole copies.** They use SQLite's own backup, under a temporary name until finished, so a half-made copy
+  is never mistaken for a good one. If one fails, the page says so and the town goes on.
 - **The page is for this Mac only.** It listens on 127.0.0.1 and refuses requests from other websites.
 
 ## Known limits
@@ -28,7 +41,8 @@
   in the "work" lines are always from code.
 - The town record is the secretary's own words, so it can be wrong or unfair. Code stops it only from inventing deaths
   while nobody has ever died.
-- Promises in laws are shown, but nobody checks whether they are kept.
+- Code does not check whether promises in laws are kept. It is up to the town to notice and accuse someone.
+- Backups are on the same disk as the town, so they do not protect against losing the Mac.
 - More people make longer days, because they take turns on one model.
 - The security scan flags the model address, the file paths and the weather dice. Checked by hand: the address is
   fixed to this Mac, the page serves a fixed list of files, `--db` is typed by you, and the dice protect nothing.

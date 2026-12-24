@@ -215,7 +215,7 @@ class ReviewFindings(DayTests):
 
     def test_a_new_law_that_endangers_someone_gives_a_new_warning(self):
         town = starting_town()
-        town = replace(town.with_person(replace(town.person("Odo"), health=2, items={"food": 0})), store={"food": 10})
+        town = replace(town.with_person(replace(town.person("Odo"), health=2, items={"food": 0, "coins": 9})), store={"food": 10})
         self.live(town, FakeModel(propose=only("Wren", "yes"), store_for="givers", plan_1="yes", work="cut timber"))
         kinds = [e["kind"] for e in self.record.events_of(1)]
         self.assertLess(kinds.index("law"), kinds.index("warning"))

@@ -25,9 +25,9 @@ def season_of(day: int) -> str:
     return SEASONS[(max(day, 1) - 1) // DAYS_PER_SEASON % len(SEASONS)]
 
 
-def day_luck(town_seed: int, day: int) -> random.Random:
-    """The same day always gets the same luck, so a replayed day is the same day."""
-    return random.Random(f"{town_seed}-{day}")
+def day_luck(town_seed: int, day: int, what: str = "") -> random.Random:
+    """The same day always gets the same luck, so a replayed day is the same day. `what` gives a separate run of luck."""
+    return random.Random(f"{town_seed}-{day}" + (f"-{what}" if what else ""))
 
 
 def weather_for(town, day: int) -> str:

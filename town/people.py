@@ -3,9 +3,9 @@ from dataclasses import replace
 
 from town.agents_file import folder_name
 from town.weather import day_luck
-from town.world import ITEMS, STORE, Person, Town, add_items
+from town.world import ITEMS, MOST_PEOPLE, SMALLEST_TOWN, STORE, Person, Town, add_items, age_on_arrival
 
-SMALLEST_TOWN, LARGEST_TOWN = 3, 8
+LARGEST_TOWN = 8             # newcomers stop here; children of the town do not
 RESERVED = ("Clerk", "Notice board", "Town", "nobody")
 NAMES = ("Bram", "Isolde", "Corin", "Maren", "Alder", "Petra", "Joss", "Linnea", "Rufus", "Sable", "Edda", "Hollis",
          "Nim", "Greta", "Tobiah", "Yarrow", "Quill", "Dagny", "Fenn", "Oriel")
@@ -22,39 +22,43 @@ JOB_ITEMS = {
     "hunter": {"food": 8, "timber": 2, "coins": 2},
 }
 
+GROWN_UP_ITEMS = {"food": 6}         # no coins: those only come from work
 
-def _person(name, job, nature, wants, items, day=0):
+
+def _person(name, job, nature, wants, items, day=0, age=None, seed=1):
     full = add_items(dict.fromkeys(ITEMS, 0), items)
     lines = (f"I am {nature}.", f"I want {wants}.")
-    return Person(name, job, lines, full, start_items=full, arrived=day)
+    return Person(name, job, lines, full, start_items=full, arrived=day,
+                  start_age=age or age_on_arrival(seed, name))
 
 
 def starting_town(seed: int = 1) -> Town:
     return Town(seed=seed, people=(
         _person("Tamsin", "farmer", "blunt, proud of hard work, slow to trust",
                 "to keep control of the food I grow and get tools and timber in return",
-                {"food": 12, "coins": 2, "tools": 1}),
+                {"food": 12, "coins": 2, "tools": 1}, seed=seed),
         _person("Odo", "builder", "ambitious, charming, likes being in charge",
                 "to eat without farming, and to have a real say because everyone needs shelter",
-                {"timber": 10, "food": 6, "coins": 6, "tools": 2}),
+                {"timber": 10, "food": 6, "coins": 6, "tools": 2}, seed=seed),
         _person("Wren", "healer", "watchful, fair, stubborn about protecting the weak",
                 "nobody to go hungry, and no one person to hold all the power",
-                {"herbs": 8, "food": 6, "coins": 3}),
+                {"herbs": 8, "food": 6, "coins": 3}, seed=seed),
     ))
 
 
 def call_newcomers(town: Town, count: int, job: str, name: str, day: int) -> tuple:
     """The clerk's hidden choice to bring people in. Returns (town, how many there was room for)."""
-    room = LARGEST_TOWN - len(town.people) - len(town.coming)
+    room = min(LARGEST_TOWN, MOST_PEOPLE - len(town.children)) - len(town.people) - len(town.coming)
     count = max(0, min(count, room))
     clean = " ".join("".join(c for c in name if c.isalpha() or c in " '-").split())[:20]
     wanted = tuple((day, job if job in JOB_ITEMS else "", clean if i == 0 else "") for i in range(count))
     return replace(town, coming=(*town.coming, *wanted)), count
 
 
-def _free_name(town: Town, wished: str) -> tuple:
+def free_name(town: Town, wished: str = "") -> tuple:
     """A name nobody has had before, so the living and the dead are never mixed up. Returns (name, next number)."""
-    used = {folder_name(n).lower() for n in (STORE, *RESERVED, *town.names(), *(d[0] for d in town.dead))}
+    used = {folder_name(n).lower() for n in (STORE, *RESERVED, *town.names(), *(d[0] for d in town.dead), *(g[0] for g in town.gone),
+                                       *town.lineage)}
     if wished and folder_name(wished).lower() not in used:
         return wished, town.newcomers
     number = town.newcomers
@@ -67,11 +71,19 @@ def _free_name(town: Town, wished: str) -> tuple:
 
 
 def _arrive(town: Town, day: int, job: str, wished: str, luck) -> tuple:
-    name, number = _free_name(town, wished)
+    name, number = free_name(town, wished)
     have = [p.job for p in town.people]
     job = job or min(JOB_ITEMS, key=have.count)
-    person = _person(name, job, luck.choice(NATURES), luck.choice(WANTS), JOB_ITEMS[job], day)
+    person = _person(name, job, luck.choice(NATURES), luck.choice(WANTS), JOB_ITEMS[job], day, seed=town.seed)
     return replace(town, people=(*town.people, person), newcomers=number), person
+
+
+def join_as_adult(town: Town, child, day: int) -> Town:
+    """A child of the town who has grown up. They are nobody's guest, so the limit on newcomers does not apply."""
+    luck = day_luck(town.seed, day, child.name)
+    person = _person(child.name, child.job, luck.choice(NATURES), luck.choice(WANTS), GROWN_UP_ITEMS, day, child.age(day))
+    person = replace(person, instructions=(f"I was born here. My parents are {' and '.join(child.parents)}.", *person.instructions))
+    return replace(town, people=(*town.people, person))
 
 
 def welcome_newcomers(town: Town, day: int) -> tuple:
