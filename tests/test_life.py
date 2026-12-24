@@ -16,7 +16,7 @@ from town.loop import TownLoop
 from town.market import BUYS, SELLS, Merchant, deal, food_count, merchant_is_here
 from town.people import call_newcomers, free_name, join_as_adult, starting_town
 from town.record import BACKUPS_KEPT
-from town.stories import proof_fits, talks_past
+from town.stories import has_no_proof, proof_fits, talks_past
 from town.ties import feel, feelings
 from town.work import Work, live_day
 from town.world import STORE, WAGE, Child, Law, Town, town_from_dict, town_to_dict
@@ -435,6 +435,14 @@ class MixUps(DayTests):
                 ("refugee", "Tamsin", "I saw Wren steal 3 timber from Evans on day 27; Tamsin stole 3 food from me."),
                 ("Wren", "Corin", "I saw the theft with my own eyes.")):
             self.assertTrue(self.fits(accuser, accused, proof), proof)
+
+    def test_no_proof_in_any_wording_is_no_proof(self):
+        for proof in ("I have no proof.", " ", "No proof", "I owe Wren 98 timber; I have no proof of her hoarding.",
+                      "Day 42: I have 0 proof of theft. Wren threatened fire."):
+            self.assertTrue(has_no_proof(proof, "Wren", self.NAMES), proof)
+        for proof in ("I saw Wren's timber stolen on Day 41; I have no proof against Corin.", "I have proof Wren hid timber.",
+                      "I saw Wren lie without evidence."):
+            self.assertFalse(has_no_proof(proof, "Wren", self.NAMES), proof)
 
     def test_a_whisper_may_call_its_listener_but_not_talk_about_them(self):
         for text in ("Betray Odo. I know you threatened me.", "Trust me, we need Odo's wisdom."):

@@ -80,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _progress(self, record, _):
         return {"history": record.history(), "highlights": record.highlights(), "headlines": record.headlines(),
-                "deaths": record.deaths()}
+                "past": record.past_townsfolk()}
 
     def _recap(self, record, query):
         return record.recap(_number(query, "since") or 0)

@@ -29,7 +29,7 @@ const METHODS = { majority: "More than half must say yes", everyone: "Every pers
 const POSTS = { work_chief: "gives work orders", storekeeper: "decides who buys food first in a shortage, and trades for the store", secretary: "writes the town record" };
 
 const $ = (id) => document.getElementById(id);
-const view = { day: null, live: true, lastDay: 0, deaths: 0, lastEvent: 0, firstEvent: 0, newsVersion: null, seen: null, away: true, paused: false, history: [], town: null, openFiles: new Set() };
+const view = { day: null, live: true, lastDay: 0, past: 0, lastEvent: 0, firstEvent: 0, newsVersion: null, seen: null, away: true, paused: false, history: [], town: null, openFiles: new Set() };
 
 function make(tag, className, text) {
   const node = document.createElement(tag);
@@ -233,27 +233,32 @@ function historyRow(day, text) {
   return row;
 }
 
-function deathCard(person) {
-  const card = make("article", "death"), days = make("ol"), lived = person.day - person.arrived;
+function pastCard(person) {
+  const card = make("article", `past ${person.fate}`), days = make("ol"), lived = person.day - person.arrived;
   days.append(...person.last_days.map((d) => historyRow(d.day, d.text)));
-  card.append(make("h3", "", person.name), make("p", "cause", `Died of ${person.cause} on day ${person.day}`),
-    make("p", "", `${person.job[0].toUpperCase()}${person.job.slice(1)}, ${person.arrived ? `arrived day ${person.arrived}` : "founder"}, lived here ${lived} day${lived === 1 ? "" : "s"}`));
+  card.append(make("h3", "", person.name), make("p", "cause", fateOf(person)),
+    make("p", "", `${person.job.slice(0, 1).toUpperCase()}${person.job.slice(1)}, ${person.arrived ? `arrived day ${person.arrived}` : "founder"}, lived here ${lived} day${lived === 1 ? "" : "s"}`));
   if (person.last_days.length) card.append(days);
   return card;
 }
 
-function showDeaths({ total, people }) {
-  view.deaths = total;
-  const cards = people.map(deathCard);
-  if (total > people.length) cards.unshift(make("p", "soft", `The latest ${people.length} of ${total} deaths.`));
-  $("deaths").replaceChildren(...(cards.length ? cards : [make("p", "soft", "Nobody has died.")]));
-  labelDeaths();
+function fateOf({ fate, cause, day }) {
+  if (fate === "died") return `Died of ${cause} on day ${day}`;
+  return `Banished on day ${day}${cause ? `: ${cause}` : ""}`;
 }
 
-function labelDeaths() {
-  const open = !$("deaths").hidden;
-  $("deaths-toggle").setAttribute("aria-expanded", open);
-  $("deaths-toggle").textContent = `${open ? "Hide" : "Show"} who died (${view.deaths})`;
+function showPast({ total, people }) {
+  view.past = total;
+  const cards = people.map(pastCard);
+  if (total > people.length) cards.unshift(make("p", "soft", `The latest ${people.length} of ${total}.`));
+  $("past").replaceChildren(...(cards.length ? cards : [make("p", "soft", "Nobody has died or been banished.")]));
+  labelPast();
+}
+
+function labelPast() {
+  const open = !$("past").hidden;
+  $("past-toggle").setAttribute("aria-expanded", open);
+  $("past-toggle").textContent = `${open ? "Hide" : "Show"} past townsfolk (${view.past})`;
 }
 
 const COUNTED = { death: ["death", "deaths"], law: ["new law", "new laws"], election: ["election", "elections"], recall: ["vote on those in power", "votes on those in power"],
@@ -301,7 +306,7 @@ function saveSeen(day) {
 async function loadProgress() {
   const progress = await get("/api/progress");
   view.history = progress.history;
-  showDeaths(progress.deaths);
+  showPast(progress.past);
   $("headlines").replaceChildren(...progress.headlines.map((h) => historyRow(h.day, h.headline)));
   const big = progress.highlights;
   $("highlights").replaceChildren(...(big.length ? big.map((h) => historyRow(h.day, h.text)) : [make("li", "soft", "Nothing yet.")]));
@@ -368,9 +373,9 @@ $("earlier").addEventListener("click", () => goTo(view.day - 1));
 $("later").addEventListener("click", () => goTo(view.day + 1));
 $("latest").addEventListener("click", () => goTo(view.lastDay));
 $("measure").addEventListener("change", () => view.town && showCharts(JSON.parse(view.town)[1].people));
-$("deaths-toggle").addEventListener("click", () => {
-  $("deaths").hidden = !$("deaths").hidden;
-  labelDeaths();
+$("past-toggle").addEventListener("click", () => {
+  $("past").hidden = !$("past").hidden;
+  labelPast();
 });
 $("recap-close").addEventListener("click", () => {
   $("recap").hidden = true;

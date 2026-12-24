@@ -9,13 +9,11 @@ from town.danger import find_dangers
 from town.government import CHANGE, KEEP, holder, may_rally, title_of, with_offices, with_same_offices
 from town.market import food_count
 from town.people import call_newcomers, welcome_newcomers
-from town.stories import proof_fits, talks_past
+from town.stories import has_no_proof, proof_fits, talks_past
 from town.weather import WEATHER, day_luck, plan_weather, season_of, weather_for
 from town.work import REST, live_day, possible_work, trade
 from town.world import (COUNCIL_SIZE, NO_LAW, STORE, count_approvals, deciders, leading_plans, make_law, runoff_winner,
                         voting_method)
-
-NO_PROOF = ("", "i have no proof", "no proof", "none")
 
 CLERK, BOARD, TOWN = "Clerk", "Notice board", "Town"
 DIARY_PAGES, PAGES_TO_FOLD = 10, 5
@@ -237,7 +235,8 @@ class Day:
 
     def _accused(self, said: dict) -> str:
         """Who a reply accuses. Nobody if they say themselves that they have no proof; how good any other proof is, the town must judge."""
-        return "nobody" if said.get("proof", "").strip(" .").lower() in NO_PROOF else said.get("accuse", "nobody")
+        accused = said.get("accuse", "nobody")
+        return "nobody" if has_no_proof(said.get("proof", ""), accused, self.town.names()) else accused
 
     def _mix_ups(self, name: str, said: dict) -> dict:
         """What in a reply is about the wrong person, as {part: what is wrong with it}."""

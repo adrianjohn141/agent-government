@@ -8,6 +8,7 @@ YOU = re.compile(r"\b(?:you|your)\b", re.IGNORECASE)
 YOU_ONLY_NAMED = re.compile(        # "I owe you" says nothing about what you did
     r"\b(?:from|to|against|off|for|with|owe|give|gave|pay|repay|tell|told|steal|stole|take|took) (?:you|your)\b",
     re.IGNORECASE)
+NO_PROOF = re.compile(r"(?:^|\bi (?:still )?have )(?:no|0|zero) (?:real )?(?:proof|evidence)\b([^.;]*)", re.IGNORECASE)
 FEWEST_WORDS = 3        # fewer than this left beside a confession is no proof of anything else
 
 
@@ -19,6 +20,13 @@ def _called(name: str) -> str:
 
 def _names(name: str, text: str) -> bool:
     return bool(re.search(_called(name), text, re.IGNORECASE))
+
+
+def has_no_proof(proof: str, accused: str, names) -> bool:
+    """True if they say themselves that they have none. "No proof against Corin" does not count when they accuse Wren."""
+    if proof.strip(" .").lower() in ("", "none"):
+        return True
+    return any(_names(accused, about) or not any(_names(name, about) for name in names) for about in NO_PROOF.findall(proof))
 
 
 def proof_fits(proof: str, accused: str, accuser: str, names) -> bool:

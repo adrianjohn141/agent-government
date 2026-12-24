@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.fake_model import FakeModel
+from tests.test_day import only
 from town.brain import ModelAsleep
 from town.day import Day
 from town.loop import TownLoop
@@ -38,30 +39,39 @@ class Base(unittest.TestCase):
         self.addCleanup(self.record.close)
 
 
-class Deaths(Base):
+class PastTownsfolk(Base):
     def test_who_died_and_how(self):
         town = starting_town()
         self.record.load_town(lambda: town)
-        self.assertEqual(self.record.deaths(), {"total": 0, "people": []})
+        self.assertEqual(self.record.past_townsfolk(), {"total": 0, "people": []})
         odo = replace(town.person("Odo"), items={"food": 0}, health=2)
         town = replace(town.with_person(odo), law=Law("x", "x", store_for="givers", day=1))
         for _ in range(2):
             town = Day(town, self.record, FakeModel(work="rest")).live()
-        found = self.record.deaths()
+        found = self.record.past_townsfolk()
         self.assertEqual(found["total"], 1)
         [person] = found["people"]
         self.assertEqual([person[k] for k in ("name", "job", "arrived", "day", "cause")], ["Odo", town.dead[0][1], 0, 2, "hunger"])
         self.assertEqual(person["last_days"], [{"day": 1, "text": "Chose to rest, had nothing to eat. Health 1 of 10 (-1)."},
                                                {"day": 2, "text": "Chose to rest, had nothing to eat. Health 0 of 10 (-1)."}])
 
+    def test_who_was_banished_and_why(self):
+        town = self.record.load_town(lambda: replace(starting_town(), last_theft=0, day=0))
+        ask = FakeModel(accuse=only("Wren", "Odo", "nobody"), guilty="yes", punishment="banishment", work="rest")
+        Day(town, self.record, ask).live()
+        found = self.record.past_townsfolk()
+        [person] = found["people"]
+        self.assertEqual([person[k] for k in ("name", "job", "arrived", "day", "fate", "cause")],
+                         ["Odo", town.person("Odo").job, 0, 1, "banished", "2 of 2 say Odo is guilty of theft"])
+
     def test_a_death_shows_before_the_day_is_over_and_long_lists_are_cut(self):
         town = replace(starting_town(), day=4, dead=(("Ann", "hunter", 3, "the storm"), ("Bo", "healer", 4, "hunger")))
         self.record.load_town(lambda: replace(town, dead=town.dead[:1]))
         self.record.show_day(town, "spring")
-        found = self.record.deaths(limit=1)
+        found = self.record.past_townsfolk(limit=1)
         self.assertEqual((found["total"], [p["name"] for p in found["people"]]), (2, ["Bo"]))
         self.record.show_day(replace(town, dead=tuple((f"P{i}", "healer", 4, "hunger") for i in range(6))), "spring")
-        self.assertEqual(self.record.deaths()["total"], 7)
+        self.assertEqual(self.record.past_townsfolk()["total"], 7)
 
 
 class Loop(Base):

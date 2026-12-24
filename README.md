@@ -105,8 +105,8 @@ to vote to remove a leader or council; then everyone decides the law again. A fa
 Each person's file is in `data/government-agents/<Name>/AGENTS.md`. Only its owner can change it: edits you make
 by hand are replaced.
 
-On the page, **Show who died** under the progress charts lists each death: the cause, and what that person did and ate
-in their last five days.
+On the page, **Show past townsfolk** under the progress charts lists everyone who died or was banished: the cause or
+the verdict, and what that person did and ate in their last five days.
 
 **While you were away** appears when you come back after at least one finished day: big news, and the worst fight.
 

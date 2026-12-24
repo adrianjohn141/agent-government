@@ -107,14 +107,16 @@ summary { cursor: pointer; color: var(--violet); font-weight: 500; min-height: 3
 .chart .cross { stroke: var(--support); stroke-width: 1; }
 .chart text { fill: var(--support); font-size: 13px; }
 
-.deaths-toggle { margin-top: 24px; }
-.deaths { margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 16px; }
-.deaths[hidden] { display: none; }
-.deaths > p { grid-column: 1 / -1; }
-.death { background: var(--alarm-wash); color: #5E0A22; border-radius: 16px; padding: 18px 20px; overflow-wrap: anywhere; }
-.death .cause { color: var(--alarm); font-weight: 600; }
-.death ol { margin-top: 10px; display: grid; gap: 6px; }
-.death b { font-weight: 600; margin-right: 6px; }
+.past-toggle { margin-top: 24px; }
+.past-list { margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 16px; }
+.past-list[hidden] { display: none; }
+.past-list > p { grid-column: 1 / -1; }
+.past { background: var(--alarm-wash); color: #5E0A22; border-radius: 16px; padding: 18px 20px; overflow-wrap: anywhere; }
+.past .cause { color: var(--alarm); font-weight: 600; }
+.past.banished { background: var(--private); color: var(--soft); }
+.past.banished .cause { color: var(--violet); }
+.past ol { margin-top: 10px; display: grid; gap: 6px; }
+.past b { font-weight: 600; margin-right: 6px; }
 
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 24px; }
 .history { margin-top: 12px; max-height: 420px; overflow-y: auto; }

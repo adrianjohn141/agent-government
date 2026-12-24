@@ -14,7 +14,7 @@ MAX_NOTICE_LENGTH = 500
 NOTICES_AT_ONCE = 3          # the rest wait for the next turn, so a pile of them cannot swamp the town
 DEATHS_SHOWN = 3
 RECAP_LINES = 12
-LAST_DAYS = 5                # how far back the page explains a death
+LAST_DAYS = 5                # how far back the page explains a death or banishment
 BIG_NEWS = ("law", "election", "recall", "death", "arrival", "verdict", "home", "birth")
 FIGHTS = ("trial", "rally", "accusation", "defiance", "theft", "refusal")     # worst first, to pick the biggest one
 DATE = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
@@ -195,18 +195,26 @@ class Record:
     def headlines(self, limit: int = 30) -> list:
         return self._rows("SELECT day, season, headline FROM days WHERE done = 1 ORDER BY day DESC LIMIT ?", (limit,))
 
-    def deaths(self, limit: int = 100) -> dict:
-        """Who died, newest first, with their last few days. Names are never reused, so a name is one person."""
+    def past_townsfolk(self, limit: int = 100) -> dict:
+        """Who died or was banished, newest first, with their last few days. Names are never reused, so a name is one person."""
         saved = self.db.execute("SELECT town FROM state").fetchone()
         today = self.day()
-        # the saved town knows every death up to the last finished day; today's snapshot adds any since
-        dead = {d[0]: d for town in (saved and json.loads(saved["town"]), today and today["town"]) if town for d in town["dead"]}
-        newest = list(dead.values())[::-1]
-        return {"total": len(newest), "people": [self._death(*d) for d in newest[:limit]]}
+        # the saved town knows everyone up to the last finished day; today's snapshot adds any since
+        towns = [town for town in (saved and json.loads(saved["town"]), today and today["town"]) if town]
+        left = {name: (name, day, "banished", self._charge(name, day)) for town in towns for name, day in town.get("gone", ())}
+        left |= {name: (name, day, "died", cause) for town in towns for name, _, day, cause in town["dead"]}
+        newest = sorted(left.values(), key=lambda one: one[1])[::-1]
+        jobs = {name: job for town in towns for name, job, _, _ in town["dead"]}
+        return {"total": len(newest), "people": [self._past(*one, jobs.get(one[0])) for one in newest[:limit]]}
 
-    def _death(self, name, job, day, cause) -> dict:
+    def _charge(self, name, day) -> str:
+        """What the town said when it banished them, such as "8 of 13 say Wren is guilty of theft"."""
+        rows = self._rows("SELECT text, data FROM events WHERE day = ? AND kind = 'verdict' ORDER BY id DESC", (day,))
+        return next((row["text"].split(". ")[0] for row in rows if (json.loads(row["data"]) or [""])[0] == name), "")
+
+    def _past(self, name, day, fate, cause, job) -> dict:
         before = self.day(day - 1)
-        arrived = next((p["arrived"] for p in before["town"]["people"] if p["name"] == name), day) if before else day
+        person = next((p for p in before["town"]["people"] if p["name"] == name), {}) if before else {}
         rows = self._rows("SELECT day, data FROM events WHERE day BETWEEN ? AND ? AND kind = 'work' ORDER BY id",
                           (day - LAST_DAYS + 1, day))
         def told(report):
@@ -214,7 +222,8 @@ class Record:
             return text[:1].upper() + text[1:]
         last = [{"day": row["day"], "text": told(report)}
                 for row in rows for report in json.loads(row["data"]) or [] if report["name"] == name]
-        return {"name": name, "job": job, "arrived": arrived, "day": day, "cause": cause, "last_days": last}
+        return {"name": name, "job": job or person.get("job", ""), "arrived": person.get("arrived", day), "day": day,
+                "fate": fate, "cause": cause, "last_days": last}
 
     def history(self, points: int = 300) -> list:
         """Item and health totals for up to `points` complete days, evenly spread, always with the latest."""
